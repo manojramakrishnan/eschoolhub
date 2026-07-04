@@ -8,6 +8,7 @@ import java.util.Optional;
 public interface AccountRepository extends JpaRepository<Account, Long> {
 
     Optional<Account> findByEmailIgnoreCase(String email);
+    Optional<Account> findFirstByRole(AccountRole role);
 
     List<Account> findAllByOrderByRoleAscFullNameAsc();
 }

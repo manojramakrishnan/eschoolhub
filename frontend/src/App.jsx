@@ -4,7 +4,6 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
 const LOGIN_API = "/api/auth/login";
-const ACCOUNTS_API = "/api/auth/accounts";
 const DASHBOARD_API = "/api/dashboard";
 const STUDENTS_API = "/api/students";
 const STUDENT_CHANGE_REQUESTS_API = "/api/student-change-requests";
@@ -44,15 +43,10 @@ const classOrder = ["Play", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VI
 const pageSizeOptions = [10, 20, 50, 100];
 const emblemPath = "/school-emblem.png";
 
-const seededAccounts = [
-  { role: "ADMIN", email: "admin@auroraschool.edu", password: "Admin@123" },
-  { role: "PARENT", email: "parent@auroraschool.edu", password: "Parent@123" }
-];
-
 const initialLoginForm = {
   role: "ADMIN",
-  email: "admin@auroraschool.edu",
-  password: "Admin@123"
+  email: "",
+  password: ""
 };
 
 function createInitialStudentForm() {
@@ -133,39 +127,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [accounts, setAccounts] = useState([]);
   const [session, setSession] = useState(null);
   const [screen, setScreen] = useState("login");
-
-  useEffect(() => {
-    loadAccounts();
-  }, []);
-
-  useEffect(() => {
-    const preset = seededAccounts.find((account) => account.role === form.role);
-
-    if (preset) {
-      setForm((current) => ({
-        ...current,
-        email: preset.email,
-        password: preset.password
-      }));
-    }
-  }, [form.role]);
-
-  const loadAccounts = async () => {
-    try {
-      const response = await fetch(ACCOUNTS_API);
-
-      if (!response.ok) {
-        throw new Error("Unable to load starter accounts.");
-      }
-
-      setAccounts(await response.json());
-    } catch (loadError) {
-      setError(loadError.message || "Unable to load starter accounts.");
-    }
-  };
 
   const handleChange = ({ target }) => {
     setForm((current) => ({
@@ -204,7 +167,7 @@ function App() {
 
       setSession(nextSession);
       setScreen(resolvedRole === "ADMIN" ? "admin" : "parent");
-      setMessage(`Welcome back, ${nextSession.displayName}.`);
+      setMessage(`Signed in as ${nextSession.displayName}.`);
     } catch (submitError) {
       setSession(null);
       setScreen("login");
@@ -229,8 +192,6 @@ function App() {
   }
 
   const activeRole = roleOptions.find((role) => role.id === form.role);
-  const roleAccounts = accounts.filter((account) => account.role === form.role);
-
   return (
     <div className="shell">
       <div className="aurora-bg aurora-one" />
@@ -248,7 +209,7 @@ function App() {
 
             <div className="hero-metrics">
               <MetricTile label="Admin tabs restored" value="04" />
-              <MetricTile label="Seeded accounts" value={String(accounts.length || 2)} />
+              <MetricTile label="Portals" value="02" />
               <MetricTile label="Stack" value="Spring + React" />
             </div>
 
@@ -264,7 +225,7 @@ function App() {
 
           <aside className="login-panel">
             <div className="panel-head">
-              <span className="chip">Live starter</span>
+              <span className="chip">Secure access</span>
               <h2>{activeRole?.label}</h2>
               <p>Use the admin login to access the full school fee dashboard and the parent login for a focused portal preview.</p>
             </div>
@@ -296,13 +257,13 @@ function App() {
               </label>
 
               <label>
-                Email
+                Username
                 <input
-                  type="email"
+                  type="text"
                   name="email"
                   value={form.email}
                   onChange={handleChange}
-                  placeholder="name@school.edu"
+                  placeholder={form.role === "ADMIN" ? "Enter admin username" : "Enter parent username"}
                   autoComplete="username"
                 />
               </label>
@@ -326,21 +287,6 @@ function App() {
 
             {message ? <p className="status success">{message}</p> : null}
             {error ? <p className="status error">{error}</p> : null}
-
-            <div className="account-list">
-              <div className="mini-heading">
-                <h3>Starter credentials</h3>
-                <span>Seeded from Spring Boot</span>
-              </div>
-
-              {roleAccounts.map((account) => (
-                <article key={`${account.role}-${account.email}`} className="account-card">
-                  <strong>{account.fullName}</strong>
-                  <span>{account.email}</span>
-                  <code>{account.passwordHint}</code>
-                </article>
-              ))}
-            </div>
           </aside>
         </section>
       </main>
@@ -843,29 +789,43 @@ function AdminWorkspace({ session, onLogout }) {
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet(title.slice(0, 31));
       const emblem = await loadEmblemAsset();
+      const layoutColumnCount = columns.length;
+      const columnWidths = Array.from({ length: layoutColumnCount }, (_, index) =>
+        Math.max(18, estimateColumnWidth(columns[index], rows, index))
+      );
 
       worksheet.properties.defaultRowHeight = 22;
-      clearWorksheetArea(worksheet, 1, 1, 4, Math.max(columns.length + 2, 8));
+      worksheet.views = [{ showGridLines: false }];
+      clearWorksheetArea(worksheet, 1, 1, 4, layoutColumnCount);
+      worksheet.columns = columnWidths.map((width) => ({ width }));
+      worksheet.getRow(1).height = 28;
+      worksheet.getRow(2).height = 22;
+      worksheet.getRow(5).height = 24;
 
       if (emblem?.buffer) {
         const imageId = workbook.addImage({ buffer: emblem.buffer, extension: "png" });
         worksheet.addImage(imageId, {
           tl: { col: 0, row: 0 },
-          ext: { width: 84, height: 84 }
+          ext: { width: 72, height: 72 }
         });
       }
 
-      const titleEndColumn = Math.max(4, Math.min(columns.length - 1, 6));
-      const generatedOnColumn = Math.max(columns.length - 2, titleEndColumn + 1);
+      const titleStartColumn = layoutColumnCount >= 4 ? 2 : 1;
+      const titleEndColumn = layoutColumnCount >= 4 ? layoutColumnCount - 1 : layoutColumnCount;
+      const titleCell = `${columnLetter(titleStartColumn)}1`;
+      const titleRange = `${titleCell}:${columnLetter(titleEndColumn)}1`;
+      worksheet.mergeCells(titleRange);
+      worksheet.getCell(titleCell).value = title;
+      worksheet.getCell(titleCell).font = { size: 18, bold: true, color: { argb: "102748" } };
+      worksheet.getCell(titleCell).alignment = {
+        vertical: "middle",
+        horizontal: layoutColumnCount >= 4 ? "center" : "left"
+      };
 
-      worksheet.mergeCells(`C1:${columnLetter(titleEndColumn)}1`);
-      worksheet.getCell("C1").value = title;
-      worksheet.getCell("C1").font = { size: 18, bold: true, color: { argb: "102748" } };
-      worksheet.getCell("C1").alignment = { vertical: "middle", horizontal: "left" };
-      worksheet.mergeCells(`${columnLetter(generatedOnColumn)}1:${columnLetter(columns.length)}1`);
-      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).value = `Generated on ${new Date().toLocaleString("en-IN")}`;
-      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).font = { size: 10, color: { argb: "5A6D84" } };
-      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).alignment = { vertical: "middle", horizontal: "right" };
+      const generatedCell = `${columnLetter(layoutColumnCount)}2`;
+      worksheet.getCell(generatedCell).value = `Generated on ${new Date().toLocaleString("en-IN")}`;
+      worksheet.getCell(generatedCell).font = { size: 10, color: { argb: "5A6D84" } };
+      worksheet.getCell(generatedCell).alignment = { vertical: "middle", horizontal: "right" };
 
       const headerRowIndex = 5;
       const headerRow = worksheet.getRow(headerRowIndex);
@@ -891,10 +851,6 @@ function AdminWorkspace({ session, onLogout }) {
           cell.alignment = { vertical: "middle", horizontal: cellIndex === 0 ? "left" : "center" };
         });
       });
-
-      worksheet.columns = columns.map((column, index) => ({
-        width: Math.max(16, estimateColumnWidth(column, rows, index))
-      }));
 
       const buffer = await workbook.xlsx.writeBuffer();
       triggerDownload(buffer, `${slugify(title)}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -945,7 +901,7 @@ function AdminWorkspace({ session, onLogout }) {
             <p className="eyebrow">Admin workspace</p>
             <h1>SEMS dashboard with the original four functional tabs, redesigned for a cleaner modern workflow.</h1>
             <p className="lead">
-              Signed in as {session.displayName}. The business rules and tab structure stay the same, while the
+              Signed in as {session.email}. The business rules and tab structure stay the same, while the
               dashboard, tables, and forms use a more refined product-style layout.
             </p>
           </div>

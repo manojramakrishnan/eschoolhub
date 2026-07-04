@@ -14,26 +14,26 @@ public class AuthDataInitializer implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        seedIfMissing(
-                "Aarav Mehta",
-                "admin@auroraschool.edu",
-                "Admin@123",
+        seedAccount(
+                "admin",
+                "admin",
+                "admin@123",
                 AccountRole.ADMIN,
                 null,
                 null
         );
 
-        seedIfMissing(
-                "Priya Raman",
-                "parent@auroraschool.edu",
-                "Parent@123",
+        seedAccount(
+                "parent",
+                "parent",
+                "parent@123",
                 AccountRole.PARENT,
-                "Diya Raman",
-                "Grade 5 - Sapphire"
+                "Parent Portal Student",
+                "Class I"
         );
     }
 
-    private void seedIfMissing(
+    private void seedAccount(
             String fullName,
             String email,
             String password,
@@ -41,7 +41,11 @@ public class AuthDataInitializer implements CommandLineRunner {
             String studentName,
             String gradeName
     ) {
-        accountRepository.findByEmailIgnoreCase(email)
-                .orElseGet(() -> accountRepository.save(new Account(fullName, email, password, role, studentName, gradeName)));
+        Account account = accountRepository.findByEmailIgnoreCase(email)
+                .or(() -> accountRepository.findFirstByRole(role))
+                .orElseGet(() -> new Account(fullName, email, password, role, studentName, gradeName));
+
+        account.updateSeedData(fullName, email, password, studentName, gradeName);
+        accountRepository.save(account);
     }
 }

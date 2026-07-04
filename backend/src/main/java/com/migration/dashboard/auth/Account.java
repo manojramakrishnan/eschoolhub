@@ -85,6 +85,14 @@ public class Account {
         return lastLoginAt;
     }
 
+    public void updateSeedData(String fullName, String email, String password, String studentName, String gradeName) {
+        this.fullName = fullName;
+        this.email = email;
+        this.password = password;
+        this.studentName = studentName;
+        this.gradeName = gradeName;
+    }
+
     public void markLoggedIn() {
         this.lastLoginAt = LocalDateTime.now();
     }
