@@ -8,6 +8,8 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
     Optional<Student> findByStudentCode(String studentCode);
 
+    Optional<Student> findFirstByStudentNameIgnoreCase(String studentName);
+
     boolean existsByStudentCode(String studentCode);
 
     boolean existsByStudentCodeAndIdNot(String studentCode, Long id);

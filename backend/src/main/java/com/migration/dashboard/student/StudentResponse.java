@@ -1,6 +1,7 @@
 package com.migration.dashboard.student;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 public record StudentResponse(
         Long id,
@@ -12,6 +13,12 @@ public record StudentResponse(
         String gender,
         String siblingReference,
         String boardingPoint,
+        String parentName,
+        String parentRelation,
+        String parentMobile,
+        String parentEmail,
+        String lastChangeRemark,
+        LocalDate lastChangeEffectiveDate,
         BigDecimal classFee,
         BigDecimal vanFee,
         BigDecimal totalFee
@@ -27,6 +34,12 @@ public record StudentResponse(
                 student.getGender(),
                 student.getSiblingReference(),
                 student.getBoardingPoint(),
+                student.getParentName(),
+                student.getParentRelation(),
+                student.getParentMobile(),
+                student.getParentEmail(),
+                student.getLastChangeRemark(),
+                student.getLastChangeEffectiveDate(),
                 student.getClassFee(),
                 student.getVanFee(),
                 student.getTotalFee()

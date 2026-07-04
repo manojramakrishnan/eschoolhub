@@ -10,6 +10,7 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -39,6 +40,19 @@ public class Student {
     private String siblingReference;
 
     private String boardingPoint;
+
+    private String parentName;
+
+    private String parentRelation;
+
+    private String parentMobile;
+
+    private String parentEmail;
+
+    @Column(length = 1000)
+    private String lastChangeRemark;
+
+    private LocalDate lastChangeEffectiveDate;
 
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal classFee = BigDecimal.ZERO;
@@ -133,6 +147,54 @@ public class Student {
 
     public void setBoardingPoint(String boardingPoint) {
         this.boardingPoint = boardingPoint;
+    }
+
+    public String getParentName() {
+        return parentName;
+    }
+
+    public void setParentName(String parentName) {
+        this.parentName = parentName;
+    }
+
+    public String getParentRelation() {
+        return parentRelation;
+    }
+
+    public void setParentRelation(String parentRelation) {
+        this.parentRelation = parentRelation;
+    }
+
+    public String getParentMobile() {
+        return parentMobile;
+    }
+
+    public void setParentMobile(String parentMobile) {
+        this.parentMobile = parentMobile;
+    }
+
+    public String getParentEmail() {
+        return parentEmail;
+    }
+
+    public void setParentEmail(String parentEmail) {
+        this.parentEmail = parentEmail;
+    }
+
+    public String getLastChangeRemark() {
+        return lastChangeRemark;
+    }
+
+    public void setLastChangeRemark(String lastChangeRemark) {
+        this.lastChangeRemark = lastChangeRemark;
+    }
+
+    public LocalDate getLastChangeEffectiveDate() {
+        return lastChangeEffectiveDate;
+    }
+
+    public void setLastChangeEffectiveDate(LocalDate lastChangeEffectiveDate) {
+        this.lastChangeEffectiveDate = lastChangeEffectiveDate;
     }
 
     public BigDecimal getClassFee() {

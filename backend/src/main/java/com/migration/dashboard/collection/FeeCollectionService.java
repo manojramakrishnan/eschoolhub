@@ -1,5 +1,6 @@
 package com.migration.dashboard.collection;
 
+import com.migration.dashboard.notification.SmsAlertService;
 import com.migration.dashboard.shared.AcademicYearUtil;
 import com.migration.dashboard.shared.MonthName;
 import com.migration.dashboard.student.Student;
@@ -19,10 +20,12 @@ public class FeeCollectionService {
 
     private final FeeCollectionRepository collectionRepository;
     private final StudentService studentService;
+    private final SmsAlertService smsAlertService;
 
-    public FeeCollectionService(FeeCollectionRepository collectionRepository, StudentService studentService) {
+    public FeeCollectionService(FeeCollectionRepository collectionRepository, StudentService studentService, SmsAlertService smsAlertService) {
         this.collectionRepository = collectionRepository;
         this.studentService = studentService;
+        this.smsAlertService = smsAlertService;
     }
 
     public List<FeeCollectionResponse> getCollections() {
@@ -39,13 +42,17 @@ public class FeeCollectionService {
     }
 
     public FeeCollectionResponse createCollection(FeeCollectionRequest request) {
-        return FeeCollectionResponse.from(collectionRepository.save(buildCollection(new FeeCollection(), request)));
+        FeeCollection saved = collectionRepository.save(buildCollection(new FeeCollection(), request));
+        smsAlertService.triggerDelayedPaymentAlert(saved);
+        return FeeCollectionResponse.from(saved);
     }
 
     public FeeCollectionResponse updateCollection(Long id, FeeCollectionRequest request) {
         FeeCollection current = collectionRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Collection entry not found"));
-        return FeeCollectionResponse.from(collectionRepository.save(buildCollection(current, request)));
+        FeeCollection saved = collectionRepository.save(buildCollection(current, request));
+        smsAlertService.triggerDelayedPaymentAlert(saved);
+        return FeeCollectionResponse.from(saved);
     }
 
     public void replaceAll(List<FeeCollection> collections) {

@@ -301,6 +301,13 @@ button {
   outline: none;
 }
 
+.login-form select option,
+.field select option,
+.page-size-control select option {
+  color: #edf4fb;
+  background: #102748;
+}
+
 .field input[readonly] {
   color: rgba(229, 239, 251, 0.74);
   background: rgba(255, 255, 255, 0.04);
@@ -498,6 +505,45 @@ button {
   grid-column: 1 / -1;
 }
 
+.search-field {
+  position: relative;
+}
+
+.search-results {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid rgba(126, 215, 255, 0.24);
+  border-radius: 18px;
+  background: rgba(8, 18, 34, 0.96);
+  box-shadow: 0 22px 44px rgba(3, 8, 19, 0.38);
+}
+
+.search-result-item,
+.search-empty {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  color: #edf4fb;
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+}
+
+.search-result-item:hover {
+  background: rgba(126, 215, 255, 0.14);
+}
+
+.search-empty {
+  color: rgba(231, 239, 248, 0.64);
+}
+
 .detail-card {
   grid-column: 1 / -1;
   display: grid;
@@ -630,6 +676,18 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.panel-actions-wide {
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.inline-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .export-button {

@@ -7,8 +7,10 @@ const LOGIN_API = "/api/auth/login";
 const ACCOUNTS_API = "/api/auth/accounts";
 const DASHBOARD_API = "/api/dashboard";
 const STUDENTS_API = "/api/students";
+const STUDENT_CHANGE_REQUESTS_API = "/api/student-change-requests";
 const COLLECTIONS_API = "/api/collections";
 const IMPORT_API = "/api/import/workbook";
+const PARENT_DASHBOARD_API = "/api/parent/dashboard";
 
 const roleOptions = [
   { id: "ADMIN", label: "Admin Portal", badge: "Operations Suite" },
@@ -36,6 +38,7 @@ const monthOptions = [
   "April",
   "May"
 ];
+const paymentModeOptions = ["Office", "Online"];
 
 const classOrder = ["Play", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VII"];
 const pageSizeOptions = [10, 20, 50, 100];
@@ -52,43 +55,63 @@ const initialLoginForm = {
   password: "Admin@123"
 };
 
-const initialStudentForm = {
-  admissionNo: "",
-  studentCode: "",
-  studentName: "",
-  standard: "",
-  usesVan: false,
-  gender: "",
-  siblingReference: "",
-  boardingPoint: "",
-  classFee: "",
-  vanFee: ""
-};
+function createInitialStudentForm() {
+  return {
+    admissionNo: "",
+    studentCode: "",
+    studentName: "",
+    standard: "",
+    usesVan: false,
+    gender: "",
+    siblingReference: "",
+    boardingPoint: "",
+    parentName: "",
+    parentRelation: "",
+    parentMobile: "",
+    parentEmail: "",
+    changeRemark: "",
+    effectiveDate: todayString(),
+    classFee: "",
+    vanFee: ""
+  };
+}
 
-const initialCollectionForm = {
-  studentId: "",
-  academicYear: "",
-  monthPaid: "June",
-  feeMonth: "June",
-  siblingCount: 0,
-  defaulterType: "",
-  paymentMode: "Office",
-  vanRemittedDate: "",
-  vanRemittedAmount: "0",
-  classRemittedDate: "",
-  classRemittedAmount: "0",
-  openingBalancePreviousYear: "0",
-  pendingCurrentYearPaidAmount: "0",
-  pendingCurrentYearPaidDate: "",
-  pendingPreviousYearPaidAmount: "0",
-  pendingPreviousYearPaidDate: "",
-  receiptEntryDate: "",
-  remarks: "",
-  reconFirstTerm: "",
-  reconSecondTerm: "",
-  reconThirdTerm: "",
-  reconApril: ""
-};
+function createInitialCollectionForm() {
+  return {
+    studentId: "",
+    academicYear: currentAcademicYear(),
+    monthPaid: "June",
+    feeMonth: "June",
+    siblingCount: 0,
+    defaulterType: "",
+    paymentMode: "Office",
+    vanRemittedDate: "",
+    vanRemittedAmount: "0",
+    classRemittedDate: "",
+    classRemittedAmount: "0",
+    openingBalancePreviousYear: "0",
+    pendingCurrentYearPaidAmount: "0",
+    pendingCurrentYearPaidDate: "",
+    pendingPreviousYearPaidAmount: "0",
+    pendingPreviousYearPaidDate: "",
+    receiptEntryDate: "",
+    remarks: "",
+    reconFirstTerm: "",
+    reconSecondTerm: "",
+    reconThirdTerm: "",
+    reconApril: ""
+  };
+}
+
+function academicYearOptions(today = new Date()) {
+  const current = currentAcademicYear(today);
+  const [startText] = current.split("-");
+  const currentStart = Number(startText);
+  return [currentStart - 1, currentStart, currentStart + 1].map((startYear) => {
+    const endYearShort = String(startYear + 1).slice(-2);
+    return `${startYear}-${endYearShort}`;
+  });
+}
 
 const experienceCards = [
   {
@@ -175,7 +198,8 @@ function App() {
         ...payload,
         role: resolvedRole,
         displayName: payload.displayName || form.email,
-        summary: payload.summary || ""
+        summary: payload.summary || "",
+        email: form.email
       };
 
       setSession(nextSession);
@@ -330,6 +354,7 @@ function AdminWorkspace({ session, onLogout }) {
   const [collectionSection, setCollectionSection] = useState("entry");
   const [showClassDetails, setShowClassDetails] = useState(false);
   const [showVanDetails, setShowVanDetails] = useState(false);
+  const [showPendingDetails, setShowPendingDetails] = useState(false);
   const [dashboard, setDashboard] = useState({
     totalStudents: 0,
     totalCollections: 0,
@@ -340,9 +365,20 @@ function AdminWorkspace({ session, onLogout }) {
     pendingStatuses: []
   });
   const [students, setStudents] = useState([]);
+  const [studentChangeRequests, setStudentChangeRequests] = useState([]);
   const [collections, setCollections] = useState([]);
-  const [studentForm, setStudentForm] = useState(initialStudentForm);
-  const [collectionForm, setCollectionForm] = useState(initialCollectionForm);
+  const [studentForm, setStudentForm] = useState(createInitialStudentForm);
+  const [parentForm, setParentForm] = useState({
+    studentId: "",
+    parentName: "",
+    parentRelation: "",
+    parentMobile: "",
+    parentEmail: ""
+  });
+  const [collectionForm, setCollectionForm] = useState(createInitialCollectionForm);
+  const [reconciliationForm, setReconciliationForm] = useState({
+    studentId: ""
+  });
   const [editingStudentId, setEditingStudentId] = useState(null);
   const [importFile, setImportFile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -353,8 +389,11 @@ function AdminWorkspace({ session, onLogout }) {
   const [monthlyPaidPageSize, setMonthlyPaidPageSize] = useState(10);
   const [feeStatusPage, setFeeStatusPage] = useState(1);
   const [feeStatusPageSize, setFeeStatusPageSize] = useState(10);
+  const [feeStatusClassFilter, setFeeStatusClassFilter] = useState("ALL");
   const [feeMasterPage, setFeeMasterPage] = useState(1);
   const [feeMasterPageSize, setFeeMasterPageSize] = useState(10);
+  const [changeApprovalPage, setChangeApprovalPage] = useState(1);
+  const [changeApprovalPageSize, setChangeApprovalPageSize] = useState(10);
   const [collectionRegisterPage, setCollectionRegisterPage] = useState(1);
   const [collectionRegisterPageSize, setCollectionRegisterPageSize] = useState(10);
 
@@ -363,25 +402,28 @@ function AdminWorkspace({ session, onLogout }) {
       setLoading(true);
       setError("");
 
-      const [dashboardResponse, studentResponse, collectionResponse] = await Promise.all([
+      const [dashboardResponse, studentResponse, collectionResponse, changeRequestResponse] = await Promise.all([
         fetch(DASHBOARD_API),
         fetch(STUDENTS_API),
-        fetch(COLLECTIONS_API)
+        fetch(COLLECTIONS_API),
+        fetch(STUDENT_CHANGE_REQUESTS_API)
       ]);
 
-      if (!dashboardResponse.ok || !studentResponse.ok || !collectionResponse.ok) {
+      if (!dashboardResponse.ok || !studentResponse.ok || !collectionResponse.ok || !changeRequestResponse.ok) {
         throw new Error("Unable to load the student management dashboard.");
       }
 
-      const [dashboardData, studentData, collectionData] = await Promise.all([
+      const [dashboardData, studentData, collectionData, changeRequestData] = await Promise.all([
         dashboardResponse.json(),
         studentResponse.json(),
-        collectionResponse.json()
+        collectionResponse.json(),
+        changeRequestResponse.json()
       ]);
 
       setDashboard(dashboardData);
       setStudents(studentData);
       setCollections(collectionData);
+      setStudentChangeRequests(changeRequestData);
     } catch (loadError) {
       setError(loadError.message || "Something went wrong while loading data.");
     } finally {
@@ -408,16 +450,40 @@ function AdminWorkspace({ session, onLogout }) {
     () => students.find((student) => String(student.id) === String(collectionForm.studentId)) || null,
     [students, collectionForm.studentId]
   );
+  const selectedParentStudent = useMemo(
+    () => students.find((student) => String(student.id) === String(parentForm.studentId)) || null,
+    [students, parentForm.studentId]
+  );
   const collectionPreview = useMemo(
     () => buildCollectionPreview(collectionForm, selectedStudent),
     [collectionForm, selectedStudent]
   );
+  const selectedReconciliationCollection = useMemo(
+    () => collections.find((item) => String(item.studentId) === String(reconciliationForm.studentId)) || null,
+    [collections, reconciliationForm.studentId]
+  );
+  const reconciliationSummary = useMemo(
+    () => buildReconciliationSummary(collections, reconciliationForm.studentId),
+    [collections, reconciliationForm.studentId]
+  );
   const monthlyPaidRows = useMemo(
     () =>
-      Object.entries(groupedMonthSummary)
-        .flatMap(([standard, rows]) => rows.map((row) => [standard, row.month, row.paidCount, row.unpaidCount]))
-        .sort((left, right) => compareClassNames(left[0], right[0]) || compareMonthNames(left[1], right[1])),
+      monthOptions.map((month) => [
+        month,
+        ...classOrder.map((standard) => {
+          const match = groupedMonthSummary[standard]?.find((row) => row.month === month);
+          return match ? match.paidCount : 0;
+        })
+      ]),
     [groupedMonthSummary]
+  );
+  const dashboardClassOptions = useMemo(
+    () =>
+      classOrder.filter((standard) =>
+        students.some((student) => normalizeClassName(student.standard) === standard) ||
+        dashboard.classSummaries.some((item) => normalizeClassName(item.standard) === standard)
+      ),
+    [students, dashboard.classSummaries]
   );
   const classSummaryRows = useMemo(
     () =>
@@ -429,6 +495,7 @@ function AdminWorkspace({ session, onLogout }) {
   const feeStatusRows = useMemo(
     () =>
       [...dashboard.pendingStatuses]
+        .filter((item) => feeStatusClassFilter === "ALL" || normalizeClassName(item.standard) === feeStatusClassFilter)
         .sort((left, right) => compareClassNames(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
         .map((item) => [
           item.studentName,
@@ -439,7 +506,7 @@ function AdminWorkspace({ session, onLogout }) {
           formatCurrency(item.totalOutstanding),
           formatCurrency(item.advanceAmount)
         ]),
-    [dashboard.pendingStatuses]
+    [dashboard.pendingStatuses, feeStatusClassFilter]
   );
   const feeMasterRows = useMemo(
     () =>
@@ -461,19 +528,27 @@ function AdminWorkspace({ session, onLogout }) {
   );
   const collectionRegisterRows = useMemo(
     () =>
-      [...collections].map((item) => [
-        item.receiptEntryDate || "-",
-        item.studentName,
-        item.feeMonth,
-        formatCurrency(item.classRemittedAmount),
-        formatCurrency(item.vanRemittedAmount),
-        formatCurrency(item.totalPaid),
-        formatCurrency(item.advanceBalance)
-      ]),
+      [...collections]
+        .sort(
+          (left, right) =>
+            String(right.receiptEntryDate || "").localeCompare(String(left.receiptEntryDate || "")) ||
+            Number(right.id || 0) - Number(left.id || 0)
+        )
+        .map((item) => [
+          item.receiptEntryDate || "-",
+          item.academicYear || "-",
+          item.studentName,
+          item.feeMonth,
+          formatCurrency(Number(item.classTotalToBePaid || 0) - Number(item.classFineAmount || 0)),
+          formatCurrency(item.classRemittedAmount),
+          formatCurrency(item.vanRemittedAmount),
+          formatCurrency(item.totalPaid),
+          formatCurrency(item.advanceBalance)
+        ]),
     [collections]
   );
   const classSummaryColumns = ["Class", "Students", "Monthly Demand", "Outstanding"];
-  const monthlyPaidColumns = ["Class", "Month", "Paid Count", "Pending Count"];
+  const monthlyPaidColumns = ["Month", ...classOrder];
   const feeStatusColumns = ["Student", "Class", "Latest Fee Month", "C-Yr Pending", "P-Yr Pending", "Outstanding", "Advance"];
 
   const handleStudentChange = ({ target }) => {
@@ -481,26 +556,62 @@ function AdminWorkspace({ session, onLogout }) {
     setStudentForm((current) => ({ ...current, [target.name]: value }));
   };
 
+  const handleParentFormChange = ({ target }) => {
+    if (target.name === "studentId") {
+      const nextStudent = students.find((student) => String(student.id) === String(target.value));
+      setParentForm({
+        studentId: target.value,
+        parentName: nextStudent?.parentName || "",
+        parentRelation: nextStudent?.parentRelation || "",
+        parentMobile: nextStudent?.parentMobile || "",
+        parentEmail: nextStudent?.parentEmail || ""
+      });
+      return;
+    }
+
+    setParentForm((current) => ({ ...current, [target.name]: target.value }));
+  };
+
   const handleCollectionChange = ({ target }) => {
     if (target.name === "studentId") {
       setShowClassDetails(false);
       setShowVanDetails(false);
+      setShowPendingDetails(false);
     }
     setCollectionForm((current) => ({ ...current, [target.name]: target.value }));
   };
 
+  const handleReconciliationChange = ({ target }) => {
+    setReconciliationForm((current) => ({ ...current, [target.name]: target.value }));
+  };
+
+  const handleCollectionFormKeyDown = (event) => {
+    if (event.key === "Enter" && event.target.tagName !== "TEXTAREA") {
+      event.preventDefault();
+    }
+  };
+
   const saveStudent = async (event) => {
     event.preventDefault();
+    if (!studentForm.changeRemark.trim()) {
+      setError("Remark is required for student add and edit.");
+      return;
+    }
+    if (!studentForm.effectiveDate) {
+      setError("Effective date is required for student add and edit.");
+      return;
+    }
     setBusy(true);
     setError("");
     setMessage("");
 
     try {
-      const response = await fetch(editingStudentId ? `${STUDENTS_API}/${editingStudentId}` : STUDENTS_API, {
-        method: editingStudentId ? "PUT" : "POST",
+      const response = await fetch(editingStudentId ? STUDENT_CHANGE_REQUESTS_API : STUDENTS_API, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...studentForm,
+          ...(editingStudentId ? { studentId: editingStudentId } : {}),
           classFee: Number(studentForm.classFee || 0),
           vanFee: Number(studentForm.vanFee || 0)
         })
@@ -510,11 +621,11 @@ function AdminWorkspace({ session, onLogout }) {
         throw new Error(await readError(response, "Unable to save the student record."));
       }
 
-      setStudentForm(initialStudentForm);
+      setStudentForm(createInitialStudentForm());
       setEditingStudentId(null);
-      setMessage(editingStudentId ? "Student updated." : "Student created.");
+      setMessage(editingStudentId ? "Edit request submitted for approval." : "Student created.");
       setActiveTab("students");
-      setStudentSection("master");
+      setStudentSection(editingStudentId ? "approvals" : "master");
       await loadAll();
     } catch (saveError) {
       setError(saveError.message || "Unable to save the student record.");
@@ -534,8 +645,14 @@ function AdminWorkspace({ session, onLogout }) {
       gender: student.gender || "",
       siblingReference: student.siblingReference || "",
       boardingPoint: student.boardingPoint || "",
-      classFee: student.classFee,
-      vanFee: student.vanFee
+      parentName: student.parentName || "",
+      parentRelation: student.parentRelation || "",
+      parentMobile: student.parentMobile || "",
+      parentEmail: student.parentEmail || "",
+      changeRemark: "",
+      effectiveDate: todayString(),
+      classFee: moneyFieldValue(student.classFee),
+      vanFee: moneyFieldValue(student.vanFee)
     });
     setActiveTab("students");
     setStudentSection("form");
@@ -543,8 +660,50 @@ function AdminWorkspace({ session, onLogout }) {
     setError("");
   };
 
+  const approveStudentChange = async (requestId) => {
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(`${STUDENT_CHANGE_REQUESTS_API}/${requestId}/approve`, { method: "POST" });
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to approve the student change."));
+      }
+      setMessage("Student change approved.");
+      await loadAll();
+    } catch (approveError) {
+      setError(approveError.message || "Unable to approve the student change.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rejectStudentChange = async (requestId) => {
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(`${STUDENT_CHANGE_REQUESTS_API}/${requestId}/reject`, { method: "POST" });
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to reject the student change."));
+      }
+      setMessage("Student change rejected.");
+      await loadAll();
+    } catch (rejectError) {
+      setError(rejectError.message || "Unable to reject the student change.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveCollection = async (event) => {
     event.preventDefault();
+    if (!selectedStudent) {
+      setError("Select a student from the filtered list before saving the fee collection entry.");
+      return;
+    }
     setBusy(true);
     setError("");
     setMessage("");
@@ -563,10 +722,6 @@ function AdminWorkspace({ session, onLogout }) {
           openingBalancePreviousYear: Number(collectionForm.openingBalancePreviousYear || 0),
           pendingCurrentYearPaidAmount: Number(collectionForm.pendingCurrentYearPaidAmount || 0),
           pendingPreviousYearPaidAmount: Number(collectionForm.pendingPreviousYearPaidAmount || 0),
-          reconFirstTerm: nullableNumber(collectionForm.reconFirstTerm),
-          reconSecondTerm: nullableNumber(collectionForm.reconSecondTerm),
-          reconThirdTerm: nullableNumber(collectionForm.reconThirdTerm),
-          reconApril: nullableNumber(collectionForm.reconApril),
           vanRemittedDate: collectionForm.vanRemittedDate || null,
           classRemittedDate: collectionForm.classRemittedDate || null,
           pendingCurrentYearPaidDate: collectionForm.pendingCurrentYearPaidDate || null,
@@ -579,15 +734,69 @@ function AdminWorkspace({ session, onLogout }) {
         throw new Error(await readError(response, "Unable to save the fee collection entry."));
       }
 
-      setCollectionForm(initialCollectionForm);
+      const savedCollection = await response.json();
+
+      setCollections((current) => [
+        savedCollection,
+        ...current.filter((item) => String(item.id) !== String(savedCollection.id))
+      ]);
+
+      setCollectionForm(createInitialCollectionForm());
       setShowClassDetails(false);
       setShowVanDetails(false);
+      setShowPendingDetails(false);
       setMessage("Fee collection entry saved.");
       setActiveTab("collections");
-      setCollectionSection("register");
-      await loadAll();
+      setCollectionSection("entry");
+      void loadAll();
     } catch (saveError) {
       setError(saveError.message || "Unable to save the fee collection entry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveParentDetails = async (event) => {
+    event.preventDefault();
+    if (!selectedParentStudent) {
+      setError("Select a student before saving parent details.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(`${STUDENTS_API}/${selectedParentStudent.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          admissionNo: selectedParentStudent.admissionNo || "",
+          studentCode: selectedParentStudent.studentCode,
+          studentName: selectedParentStudent.studentName,
+          standard: selectedParentStudent.standard,
+          usesVan: selectedParentStudent.usesVan,
+          gender: selectedParentStudent.gender || "",
+          siblingReference: selectedParentStudent.siblingReference || "",
+          boardingPoint: selectedParentStudent.boardingPoint || "",
+          parentName: parentForm.parentName,
+          parentRelation: parentForm.parentRelation,
+          parentMobile: parentForm.parentMobile,
+          parentEmail: parentForm.parentEmail,
+          classFee: Number(selectedParentStudent.classFee || 0),
+          vanFee: Number(selectedParentStudent.vanFee || 0)
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to save parent details."));
+      }
+
+      setMessage("Parent details saved.");
+      await loadAll();
+    } catch (saveError) {
+      setError(saveError.message || "Unable to save parent details.");
     } finally {
       setBusy(false);
     }
@@ -636,6 +845,7 @@ function AdminWorkspace({ session, onLogout }) {
       const emblem = await loadEmblemAsset();
 
       worksheet.properties.defaultRowHeight = 22;
+      clearWorksheetArea(worksheet, 1, 1, 4, Math.max(columns.length + 2, 8));
 
       if (emblem?.buffer) {
         const imageId = workbook.addImage({ buffer: emblem.buffer, extension: "png" });
@@ -645,14 +855,19 @@ function AdminWorkspace({ session, onLogout }) {
         });
       }
 
-      worksheet.mergeCells("C1:F2");
+      const titleEndColumn = Math.max(4, Math.min(columns.length - 1, 6));
+      const generatedOnColumn = Math.max(columns.length - 2, titleEndColumn + 1);
+
+      worksheet.mergeCells(`C1:${columnLetter(titleEndColumn)}1`);
       worksheet.getCell("C1").value = title;
       worksheet.getCell("C1").font = { size: 18, bold: true, color: { argb: "102748" } };
       worksheet.getCell("C1").alignment = { vertical: "middle", horizontal: "left" };
-      worksheet.getCell("C3").value = `Generated on ${new Date().toLocaleString("en-IN")}`;
-      worksheet.getCell("C3").font = { size: 10, color: { argb: "5A6D84" } };
+      worksheet.mergeCells(`${columnLetter(generatedOnColumn)}1:${columnLetter(columns.length)}1`);
+      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).value = `Generated on ${new Date().toLocaleString("en-IN")}`;
+      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).font = { size: 10, color: { argb: "5A6D84" } };
+      worksheet.getCell(`${columnLetter(generatedOnColumn)}1`).alignment = { vertical: "middle", horizontal: "right" };
 
-      const headerRowIndex = 6;
+      const headerRowIndex = 5;
       const headerRow = worksheet.getRow(headerRowIndex);
       columns.forEach((column, index) => {
         const cell = headerRow.getCell(index + 1);
@@ -671,15 +886,13 @@ function AdminWorkspace({ session, onLogout }) {
         const worksheetRow = worksheet.getRow(headerRowIndex + rowIndex + 1);
         row.forEach((value, cellIndex) => {
           const cell = worksheetRow.getCell(cellIndex + 1);
-          cell.value = stringifyCell(value);
+          cell.value = exportCellValue(value);
           cell.border = thinBorder();
           cell.alignment = { vertical: "middle", horizontal: cellIndex === 0 ? "left" : "center" };
         });
       });
 
       worksheet.columns = columns.map((column, index) => ({
-        header: column,
-        key: column,
         width: Math.max(16, estimateColumnWidth(column, rows, index))
       }));
 
@@ -709,7 +922,7 @@ function AdminWorkspace({ session, onLogout }) {
       autoTable(pdf, {
         startY: 92,
         head: [columns],
-        body: rows.map((row) => row.map((value) => stringifyCell(value))),
+        body: rows.map((row) => row.map((value) => exportCellValue(value))),
         styles: { fontSize: 9, cellPadding: 8 },
         headStyles: { fillColor: [24, 78, 167] },
         alternateRowStyles: { fillColor: [245, 248, 252] }
@@ -781,7 +994,7 @@ function AdminWorkspace({ session, onLogout }) {
 
               <Panel
                 title="Class-wise Dashboard"
-                subtitle="Total students, monthly fee demand, and outstanding by class."
+                subtitle="Total students, monthly fee demand, and latest outstanding balance by class as of today."
                 actions={
                   <PanelActions
                     onExcel={() => exportTableToExcel("Class-wise Dashboard", classSummaryColumns, classSummaryRows)}
@@ -798,7 +1011,7 @@ function AdminWorkspace({ session, onLogout }) {
 
               <Panel
                 title="Monthly Paid Status"
-                subtitle="Paid versus pending counts for each class and month in table form."
+                subtitle="Month-wise paid counts across all classes so users can compare a single month in one row."
                 actions={
                   <PanelActions
                     onExcel={() => exportTableToExcel("Monthly Paid Status", monthlyPaidColumns, monthlyPaidRows)}
@@ -822,12 +1035,47 @@ function AdminWorkspace({ session, onLogout }) {
 
               <Panel
                 title="Fee Paid Status As Of Today"
-                subtitle="Current-year pending, previous-year pending, outstanding, and advance status by student."
+                subtitle="Current-year pending, previous-year pending, outstanding, and advance status by student with class filtering."
                 actions={
-                  <PanelActions
-                    onExcel={() => exportTableToExcel("Fee Paid Status As Of Today", feeStatusColumns, feeStatusRows)}
-                    onPdf={() => exportTableToPdf("Fee Paid Status As Of Today", feeStatusColumns, feeStatusRows)}
-                  />
+                  <div className="panel-actions panel-actions-wide">
+                    <label className="page-size-control">
+                      <span>Class</span>
+                      <select
+                        value={feeStatusClassFilter}
+                        onChange={(event) => {
+                          setFeeStatusClassFilter(event.target.value);
+                          setFeeStatusPage(1);
+                        }}
+                      >
+                        <option value="ALL">All Classes</option>
+                        {dashboardClassOptions.map((standard) => (
+                          <option key={standard} value={standard}>
+                            {standard}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <PanelActions
+                      onExcel={() =>
+                        exportTableToExcel(
+                          feeStatusClassFilter === "ALL"
+                            ? "Fee Paid Status As Of Today"
+                            : `Fee Paid Status As Of Today - ${feeStatusClassFilter}`,
+                          feeStatusColumns,
+                          feeStatusRows
+                        )
+                      }
+                      onPdf={() =>
+                        exportTableToPdf(
+                          feeStatusClassFilter === "ALL"
+                            ? "Fee Paid Status As Of Today"
+                            : `Fee Paid Status As Of Today - ${feeStatusClassFilter}`,
+                          feeStatusColumns,
+                          feeStatusRows
+                        )
+                      }
+                    />
+                  </div>
                 }
               >
                 <PaginatedDataTable
@@ -865,6 +1113,20 @@ function AdminWorkspace({ session, onLogout }) {
                 >
                   {editingStudentId ? "Edit Student" : "Add Student"}
                 </button>
+                <button
+                  type="button"
+                  className={studentSection === "parent" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setStudentSection("parent")}
+                >
+                  Parent Details
+                </button>
+                <button
+                  type="button"
+                  className={studentSection === "approvals" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setStudentSection("approvals")}
+                >
+                  Change Approvals
+                </button>
               </div>
 
               {studentSection === "master" ? (
@@ -880,7 +1142,7 @@ function AdminWorkspace({ session, onLogout }) {
                     setFeeMasterPage(1);
                   }}
                 />
-              ) : (
+              ) : studentSection === "form" ? (
                 <form className="modern-form-grid" onSubmit={saveStudent}>
                   <Field label="Admission No">
                     <input name="admissionNo" value={studentForm.admissionNo} onChange={handleStudentChange} />
@@ -915,9 +1177,15 @@ function AdminWorkspace({ session, onLogout }) {
                   <Field label="Van Fee">
                     <input type="number" min="0" step="0.01" name="vanFee" value={studentForm.vanFee} onChange={handleStudentChange} />
                   </Field>
+                  <Field label="Remark" wide>
+                    <textarea name="changeRemark" rows="3" value={studentForm.changeRemark} onChange={handleStudentChange} />
+                  </Field>
+                  <Field label="Effective Date">
+                    <input type="date" name="effectiveDate" value={studentForm.effectiveDate} onChange={handleStudentChange} />
+                  </Field>
                   <div className="form-actions wide">
                     <button type="submit" className="primary-button" disabled={busy}>
-                      {busy ? "Working..." : editingStudentId ? "Update student" : "Save student"}
+                      {busy ? "Working..." : editingStudentId ? "Submit edit for approval" : "Save student"}
                     </button>
                     {editingStudentId ? (
                       <button
@@ -925,7 +1193,7 @@ function AdminWorkspace({ session, onLogout }) {
                         className="secondary-button"
                         onClick={() => {
                           setEditingStudentId(null);
-                          setStudentForm(initialStudentForm);
+                          setStudentForm(createInitialStudentForm());
                         }}
                       >
                         Cancel
@@ -933,6 +1201,71 @@ function AdminWorkspace({ session, onLogout }) {
                     ) : null}
                   </div>
                 </form>
+              ) : studentSection === "parent" ? (
+                <form className="modern-form-grid" onSubmit={saveParentDetails}>
+                  <Field label="Student">
+                    <SearchableStudentField
+                      students={students}
+                      value={parentForm.studentId}
+                      onSelect={(studentId) => handleParentFormChange({ target: { name: "studentId", value: studentId } })}
+                      placeholder="Type student ID or name"
+                    />
+                  </Field>
+                  <Field label="Class">
+                    <input value={selectedParentStudent?.standard || ""} readOnly />
+                  </Field>
+                  <Field label="Parent Name">
+                    <input name="parentName" value={parentForm.parentName} onChange={handleParentFormChange} />
+                  </Field>
+                  <Field label="Relation">
+                    <input name="parentRelation" value={parentForm.parentRelation} onChange={handleParentFormChange} placeholder="Mother / Father / Guardian" />
+                  </Field>
+                  <Field label="Mobile Number">
+                    <input name="parentMobile" value={parentForm.parentMobile} onChange={handleParentFormChange} placeholder="10-digit mobile number" />
+                  </Field>
+                  <Field label="Parent Email">
+                    <input type="email" name="parentEmail" value={parentForm.parentEmail} onChange={handleParentFormChange} placeholder="parent@email.com" />
+                  </Field>
+                  <div className="form-actions wide">
+                    <button type="submit" className="primary-button" disabled={busy || !selectedParentStudent}>
+                      {busy ? "Working..." : "Save parent details"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <PaginatedDataTable
+                  columns={["Student ID", "Name", "Operation", "Class Fee", "Van Fee", "Effective Date", "Remark", "Status", "Action"]}
+                  rows={studentChangeRequests.map((item) => [
+                    item.studentCode,
+                    item.studentName,
+                    item.operation,
+                    formatCurrency(item.classFee),
+                    formatCurrency(item.vanFee),
+                    item.effectiveDate || "-",
+                    item.changeRemark || "-",
+                    item.approvalStatus,
+                    item.approvalStatus === "PENDING" ? (
+                      <div className="inline-actions" key={`action-${item.id}`}>
+                        <button type="button" className="inline-link" onClick={() => approveStudentChange(item.id)}>
+                          Approve
+                        </button>
+                        <button type="button" className="inline-link" onClick={() => rejectStudentChange(item.id)}>
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      "-"
+                    )
+                  ])}
+                  emptyText="No change requests yet."
+                  page={changeApprovalPage}
+                  pageSize={changeApprovalPageSize}
+                  onPageChange={setChangeApprovalPage}
+                  onPageSizeChange={(size) => {
+                    setChangeApprovalPageSize(size);
+                    setChangeApprovalPage(1);
+                  }}
+                />
               )}
             </Panel>
           </section>
@@ -956,27 +1289,33 @@ function AdminWorkspace({ session, onLogout }) {
                 >
                   Collection Register
                 </button>
+                <button
+                  type="button"
+                  className={collectionSection === "reconciliation" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setCollectionSection("reconciliation")}
+                >
+                  Reconciliation
+                </button>
               </div>
 
               {collectionSection === "entry" ? (
-                <form className="modern-form-grid" onSubmit={saveCollection}>
+                <form className="modern-form-grid" onSubmit={saveCollection} onKeyDown={handleCollectionFormKeyDown}>
                   <Field label="Student">
-                    <select name="studentId" required value={collectionForm.studentId} onChange={handleCollectionChange}>
-                      <option value="">Select student</option>
-                      {students.map((student) => (
-                        <option key={student.id} value={student.id}>
-                          {student.studentCode} - {student.studentName}
+                    <SearchableStudentField
+                      students={students}
+                      value={collectionForm.studentId}
+                      onSelect={(studentId) => handleCollectionChange({ target: { name: "studentId", value: studentId } })}
+                      placeholder="Type student ID or name"
+                    />
+                  </Field>
+                  <Field label="Academic Year">
+                    <select name="academicYear" value={collectionForm.academicYear} onChange={handleCollectionChange}>
+                      {academicYearOptions().map((academicYear) => (
+                        <option key={academicYear} value={academicYear}>
+                          {academicYear}
                         </option>
                       ))}
                     </select>
-                  </Field>
-                  <Field label="Academic Year">
-                    <input
-                      name="academicYear"
-                      value={collectionForm.academicYear}
-                      onChange={handleCollectionChange}
-                      placeholder="2025-26"
-                    />
                   </Field>
                   <Field label="Month Paid">
                     <select name="monthPaid" value={collectionForm.monthPaid} onChange={handleCollectionChange}>
@@ -988,18 +1327,25 @@ function AdminWorkspace({ session, onLogout }) {
                     </select>
                   </Field>
                   <Field label="Fee Month">
-                    <input
-                      name="feeMonth"
-                      value={collectionForm.feeMonth}
-                      onChange={handleCollectionChange}
-                      placeholder="June or June-Dec"
-                    />
+                    <select name="feeMonth" value={collectionForm.feeMonth} onChange={handleCollectionChange}>
+                      {monthOptions.map((month) => (
+                        <option key={month} value={month}>
+                          {month}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="Total Fee">
                     <input value={selectedStudent ? formatNumber(selectedStudent.totalFee) : ""} readOnly />
                   </Field>
                   <Field label="Payment Mode">
-                    <input name="paymentMode" value={collectionForm.paymentMode} onChange={handleCollectionChange} />
+                    <select name="paymentMode" value={collectionForm.paymentMode} onChange={handleCollectionChange}>
+                      {paymentModeOptions.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="Sibling Count">
                     <input type="number" min="0" name="siblingCount" value={collectionForm.siblingCount} onChange={handleCollectionChange} />
@@ -1009,7 +1355,11 @@ function AdminWorkspace({ session, onLogout }) {
                   </Field>
                   <ExpandableDetailCard
                     title="Class"
-                    value={selectedStudent?.standard || "Not selected"}
+                    value={
+                      selectedStudent
+                        ? `${selectedStudent.standard} • Class Fee ${formatCurrency(selectedStudent.classFee)}`
+                        : "Not selected"
+                    }
                     open={showClassDetails}
                     onToggle={() => setShowClassDetails((current) => !current)}
                   >
@@ -1020,10 +1370,16 @@ function AdminWorkspace({ session, onLogout }) {
                       <input value={selectedStudent ? formatNumber(selectedStudent.classFee) : ""} readOnly />
                     </Field>
                     <Field label="Class Fee Fine Date">
-                      <input value={collectionPreview.classFineDate} readOnly />
+                      <input value={displayDate(collectionPreview.classFineDate)} readOnly />
                     </Field>
-                    <Field label="Class Paid Date">
-                      <input type="date" name="classRemittedDate" value={collectionForm.classRemittedDate} onChange={handleCollectionChange} />
+                    <Field label="Class Fee Paid Date">
+                      <input
+                        type="date"
+                        max={todayString()}
+                        name="classRemittedDate"
+                        value={collectionForm.classRemittedDate}
+                        onChange={handleCollectionChange}
+                      />
                     </Field>
                     <Field label="Class Fee Delay (Days)">
                       <input value={collectionPreview.classDelayDays} readOnly />
@@ -1086,90 +1442,85 @@ function AdminWorkspace({ session, onLogout }) {
                       <input value={collectionPreview.vanBalanceToBePaid} readOnly />
                     </Field>
                   </ExpandableDetailCard>
-                  <Field label="Fee Pending (Current Academic Yr) Cumulative">
-                    <input value={collectionPreview.currentYearCumulativePending} readOnly />
-                  </Field>
-                  <Field label="Opening Balance Previous Year">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      name="openingBalancePreviousYear"
-                      value={collectionForm.openingBalancePreviousYear}
-                      onChange={handleCollectionChange}
-                    />
-                  </Field>
-                  <Field label="Total Pending">
-                    <input value={collectionPreview.totalPending} readOnly />
-                  </Field>
-                  <Field label="Pending C-Yr Paid Amount">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      name="pendingCurrentYearPaidAmount"
-                      value={collectionForm.pendingCurrentYearPaidAmount}
-                      onChange={handleCollectionChange}
-                    />
-                  </Field>
-                  <Field label="Pending C-Yr Paid Date">
-                    <input
-                      type="date"
-                      name="pendingCurrentYearPaidDate"
-                      value={collectionForm.pendingCurrentYearPaidDate}
-                      onChange={handleCollectionChange}
-                    />
-                  </Field>
-                  <Field label="Pending P-Yr Paid Amount">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      name="pendingPreviousYearPaidAmount"
-                      value={collectionForm.pendingPreviousYearPaidAmount}
-                      onChange={handleCollectionChange}
-                    />
-                  </Field>
-                  <Field label="Pending P-Yr Paid Date">
-                    <input
-                      type="date"
-                      name="pendingPreviousYearPaidDate"
-                      value={collectionForm.pendingPreviousYearPaidDate}
-                      onChange={handleCollectionChange}
-                    />
-                  </Field>
-                  <Field label="Total To Be Paid">
-                    <input value={collectionPreview.totalToBePaid} readOnly />
-                  </Field>
-                  <Field label="Total Paid">
-                    <input value={collectionPreview.totalPaid} readOnly />
-                  </Field>
-                  <Field label="Fee Receipt Entry Date">
-                    <input type="date" name="receiptEntryDate" value={collectionForm.receiptEntryDate} onChange={handleCollectionChange} />
-                  </Field>
-                  <Field label="Fee Pending (Current Academic Yr)">
-                    <input value={collectionPreview.currentYearPending} readOnly />
-                  </Field>
-                  <Field label="Opening Balance (Previous AC Yr)">
-                    <input value={collectionPreview.previousYearPending} readOnly />
-                  </Field>
-                  <Field label="Advance/Balance">
-                    <input value={collectionPreview.advanceBalance} readOnly />
-                  </Field>
+                  <ExpandableDetailCard
+                    title="Pending & Advance"
+                    value={collectionPreview.advanceBalance || "0"}
+                    open={showPendingDetails}
+                    onToggle={() => setShowPendingDetails((current) => !current)}
+                  >
+                    <Field label="Fee Pending (Current Academic Yr) Cumulative">
+                      <input value={collectionPreview.currentYearCumulativePending} readOnly />
+                    </Field>
+                    <Field label="Opening Balance Previous Year">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="openingBalancePreviousYear"
+                        value={collectionForm.openingBalancePreviousYear}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Total Pending">
+                      <input value={collectionPreview.totalPending} readOnly />
+                    </Field>
+                    <Field label="Pending C-Yr Paid Amount">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="pendingCurrentYearPaidAmount"
+                        value={collectionForm.pendingCurrentYearPaidAmount}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Pending C-Yr Paid Date">
+                      <input
+                        type="date"
+                        name="pendingCurrentYearPaidDate"
+                        value={collectionForm.pendingCurrentYearPaidDate}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Pending P-Yr Paid Amount">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="pendingPreviousYearPaidAmount"
+                        value={collectionForm.pendingPreviousYearPaidAmount}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Pending P-Yr Paid Date">
+                      <input
+                        type="date"
+                        name="pendingPreviousYearPaidDate"
+                        value={collectionForm.pendingPreviousYearPaidDate}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Total To Be Paid">
+                      <input value={collectionPreview.totalToBePaid} readOnly />
+                    </Field>
+                    <Field label="Total Paid">
+                      <input value={collectionPreview.totalPaid} readOnly />
+                    </Field>
+                    <Field label="Fee Receipt Entry Date">
+                      <input type="date" name="receiptEntryDate" value={collectionForm.receiptEntryDate} onChange={handleCollectionChange} />
+                    </Field>
+                    <Field label="Fee Pending (Current Academic Yr)">
+                      <input value={collectionPreview.currentYearPending} readOnly />
+                    </Field>
+                    <Field label="Opening Balance (Previous AC Yr)">
+                      <input value={collectionPreview.previousYearPending} readOnly />
+                    </Field>
+                    <Field label="Advance/Balance">
+                      <input value={collectionPreview.advanceBalance} readOnly />
+                    </Field>
+                  </ExpandableDetailCard>
                   <Field label="Remarks" wide>
                     <textarea name="remarks" rows="3" value={collectionForm.remarks} onChange={handleCollectionChange} />
-                  </Field>
-                  <Field label="Recon 1st Term">
-                    <input type="number" min="0" step="0.01" name="reconFirstTerm" value={collectionForm.reconFirstTerm} onChange={handleCollectionChange} />
-                  </Field>
-                  <Field label="Recon 2nd Term">
-                    <input type="number" min="0" step="0.01" name="reconSecondTerm" value={collectionForm.reconSecondTerm} onChange={handleCollectionChange} />
-                  </Field>
-                  <Field label="Recon 3rd Term">
-                    <input type="number" min="0" step="0.01" name="reconThirdTerm" value={collectionForm.reconThirdTerm} onChange={handleCollectionChange} />
-                  </Field>
-                  <Field label="Recon April">
-                    <input type="number" min="0" step="0.01" name="reconApril" value={collectionForm.reconApril} onChange={handleCollectionChange} />
                   </Field>
                   <div className="form-actions wide">
                     <button type="submit" className="primary-button" disabled={busy}>
@@ -1177,9 +1528,9 @@ function AdminWorkspace({ session, onLogout }) {
                     </button>
                   </div>
                 </form>
-              ) : (
+              ) : collectionSection === "register" ? (
                 <PaginatedDataTable
-                  columns={["Date", "Student", "Month", "Class Paid", "Van Paid", "Total Paid", "Advance / Balance"]}
+                  columns={["Date", "Academic Year", "Student", "Month", "Class Fee", "Class Fee Paid", "Van Fee Paid", "Total Paid", "Advance / Balance"]}
                   rows={collectionRegisterRows}
                   emptyText="No collection entries found."
                   page={collectionRegisterPage}
@@ -1190,6 +1541,42 @@ function AdminWorkspace({ session, onLogout }) {
                     setCollectionRegisterPage(1);
                   }}
                 />
+              ) : (
+                <div className="modern-form-grid">
+                  <Field label="Student">
+                    <SearchableStudentField
+                      students={students}
+                      value={reconciliationForm.studentId}
+                      onSelect={(studentId) => handleReconciliationChange({ target: { name: "studentId", value: studentId } })}
+                      placeholder="Type student ID or name"
+                    />
+                  </Field>
+                  <Field label="Latest Collection Month">
+                    <input value={selectedReconciliationCollection?.feeMonth || ""} readOnly />
+                  </Field>
+                  <Field label="First 3 Months Reconciliation">
+                    <input value={reconciliationSummary.reconFirstTerm} readOnly />
+                  </Field>
+                  <Field label="First 6 Months Reconciliation">
+                    <input value={reconciliationSummary.reconSecondTerm} readOnly />
+                  </Field>
+                  <Field label="First 9 Months Reconciliation">
+                    <input value={reconciliationSummary.reconThirdTerm} readOnly />
+                  </Field>
+                  <Field label="Till March End Reconciliation">
+                    <input value={reconciliationSummary.reconMarchEnd} readOnly />
+                  </Field>
+                  <Field label="Source">
+                    <input
+                      value={
+                        selectedReconciliationCollection
+                          ? `${selectedReconciliationCollection.receiptEntryDate || "-"} / ${reconciliationSummary.sourceLabel}`
+                          : reconciliationSummary.sourceLabel
+                      }
+                      readOnly
+                    />
+                  </Field>
+                </div>
               )}
             </Panel>
           </section>
@@ -1225,6 +1612,32 @@ function AdminWorkspace({ session, onLogout }) {
 }
 
 function ParentWorkspace({ session, onLogout }) {
+  const [dashboard, setDashboard] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const loadDashboard = async () => {
+      try {
+        setLoading(true);
+        setError("");
+        const response = await fetch(`${PARENT_DASHBOARD_API}?email=${encodeURIComponent(session.email || "")}`);
+
+        if (!response.ok) {
+          throw new Error(await readError(response, "Unable to load the parent dashboard."));
+        }
+
+        setDashboard(await response.json());
+      } catch (loadError) {
+        setError(loadError.message || "Unable to load the parent dashboard.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadDashboard();
+  }, [session.email]);
+
   return (
     <div className="workspace-shell">
       <div className="aurora-bg aurora-one" />
@@ -1246,17 +1659,58 @@ function ParentWorkspace({ session, onLogout }) {
 
         <section className="view-panel">
           <Panel
-            title="What the parent area can grow into"
-            subtitle="This stays lightweight for now while the admin workspace carries the full restored SEMS flow."
+            title="Parent Fee Dashboard"
+            subtitle="Parents can see the latest pending amount and the most recent delayed-payment SMS status here."
           >
+            {loading ? <div className="loading-state">Loading parent dashboard...</div> : null}
+            {error ? <p className="status error">{error}</p> : null}
+            {dashboard ? (
+              <>
+                <div className="stats-row">
+                  <StatCard label="Student" value={dashboard.studentName || "-"} />
+                  <StatCard label="Pending month" value={dashboard.feeMonth || "-"} />
+                  <StatCard label="Outstanding" value={formatCurrency(dashboard.totalOutstanding)} />
+                  <StatCard label="SMS status" value={dashboard.smsStatus || "Not triggered"} />
+                </div>
+                <div className="content-grid">
+                  <InfoCard
+                    title="Amount pending"
+                    text={
+                      dashboard.needsAttention
+                        ? `Class pending ${formatCurrency(dashboard.classPending)}, van pending ${formatCurrency(dashboard.vanPending)}, total outstanding ${formatCurrency(dashboard.totalOutstanding)}.`
+                        : "No delayed fee is pending for the latest recorded month."
+                    }
+                  />
+                  <InfoCard
+                    title="Parent contact"
+                    text={`${dashboard.parentName || "Parent"} • ${dashboard.parentMobile || "No mobile number saved yet"}`}
+                  />
+                  <InfoCard
+                    title="SMS alert message"
+                    text={dashboard.smsMessage || "No alert has been generated yet."}
+                  />
+                  <InfoCard
+                    title="Fee status"
+                    text={`Defaulter type: ${dashboard.defaulterType || "green"}${dashboard.smsTriggeredAt ? ` • Last alert ${new Date(dashboard.smsTriggeredAt).toLocaleString("en-IN")}` : ""}`}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="content-grid single-column">
+                <InfoCard
+                  title="Link student details"
+                  text="Once the admin maps parent details to the student and collection data exists, this dashboard will show the live pending amount and alert status."
+                />
+              </div>
+            )}
             <div className="content-grid single-column">
               <InfoCard
                 title="Student snapshot"
-                text="Attendance, fee reminders, notices, transport details, homework, and report cards can all sit behind this parent-facing shell."
+                text="Attendance, fee reminders, transport details, homework, and report cards can continue to grow from this parent dashboard."
               />
               <InfoCard
                 title="Communication layer"
-                text="School announcements, event reminders, and teacher notes can be added here without affecting the admin fee workflow."
+                text="The delayed-payment alert path is now prepared in the backend so a real SMS gateway can be plugged in later without changing the UI flow."
               />
             </div>
           </Panel>
@@ -1318,6 +1772,74 @@ function Field({ label, children, wide = false }) {
       <span>{label}</span>
       {children}
     </label>
+  );
+}
+
+function SearchableStudentField({ students, value, onSelect, placeholder }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+
+  const selectedStudent = useMemo(
+    () => students.find((student) => String(student.id) === String(value)) || null,
+    [students, value]
+  );
+
+  useEffect(() => {
+    setQuery(selectedStudent ? studentLabel(selectedStudent) : "");
+  }, [selectedStudent]);
+
+  const filteredStudents = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (!normalizedQuery) {
+      return students.slice(0, 8);
+    }
+    return students
+      .filter((student) => studentLabel(student).toLowerCase().includes(normalizedQuery))
+      .slice(0, 8);
+  }, [students, query]);
+
+  return (
+    <div className="search-field">
+      <input
+        type="text"
+        value={query}
+        placeholder={placeholder}
+        onFocus={() => setOpen(true)}
+        onBlur={() => {
+          window.setTimeout(() => setOpen(false), 120);
+        }}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setOpen(true);
+          if (selectedStudent && studentLabel(selectedStudent) !== event.target.value) {
+            onSelect("");
+          }
+        }}
+      />
+      {open ? (
+        <div className="search-results" onMouseDown={(event) => event.preventDefault()}>
+          {filteredStudents.length ? (
+            filteredStudents.map((student) => (
+              <button
+                key={student.id}
+                type="button"
+                className="search-result-item"
+                onClick={() => {
+                  onSelect(String(student.id));
+                  setQuery(studentLabel(student));
+                  setOpen(false);
+                }}
+              >
+                {studentLabel(student)}
+              </button>
+            ))
+          ) : (
+            <div className="search-empty">No students found</div>
+          )}
+        </div>
+      ) : null}
+      <input type="hidden" value={value} />
+    </div>
   );
 }
 
@@ -1429,9 +1951,96 @@ function formatCurrency(value) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount);
 }
 
+function todayString() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function moneyFieldValue(value) {
+  return formatNumber(value);
+}
+
+function studentLabel(student) {
+  return `${student.studentCode} - ${student.studentName}`;
+}
+
+function displayDate(value) {
+  if (!value) {
+    return "";
+  }
+  return value;
+}
+
+function currentAcademicYear(today = new Date()) {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const startYear = month >= 5 ? year : year - 1;
+  const endYearShort = String(startYear + 1).slice(-2);
+  return `${startYear}-${endYearShort}`;
+}
+
 function formatNumber(value) {
   const amount = Number(value || 0);
   return Number.isFinite(amount) ? amount.toFixed(2).replace(/\.00$/, "") : "0";
+}
+
+function buildReconciliationSummary(collections, studentId) {
+  if (!studentId) {
+    return {
+      reconFirstTerm: "",
+      reconSecondTerm: "",
+      reconThirdTerm: "",
+      reconMarchEnd: "",
+      sourceLabel: ""
+    };
+  }
+
+  const matchingCollections = collections.filter((item) => String(item.studentId) === String(studentId));
+  const studentCollections = [...matchingCollections].sort((left, right) => compareMonthNames(left.monthPaid, right.monthPaid));
+
+  if (!studentCollections.length) {
+    return {
+      reconFirstTerm: "",
+      reconSecondTerm: "",
+      reconThirdTerm: "",
+      reconMarchEnd: "",
+      sourceLabel: "No collection data"
+    };
+  }
+
+  const latestImported = matchingCollections
+    .find((item) => item.reconFirstTerm != null || item.reconSecondTerm != null || item.reconThirdTerm != null || item.reconApril != null);
+
+  const derived = {
+    reconFirstTerm: calculateReconciliationAmount(studentCollections, 3),
+    reconSecondTerm: calculateReconciliationAmount(studentCollections, 6),
+    reconThirdTerm: calculateReconciliationAmount(studentCollections, 9),
+    reconMarchEnd: calculateReconciliationAmount(studentCollections, 10)
+  };
+
+  return {
+    reconFirstTerm: formatNumber(latestImported?.reconFirstTerm ?? derived.reconFirstTerm),
+    reconSecondTerm: formatNumber(latestImported?.reconSecondTerm ?? derived.reconSecondTerm),
+    reconThirdTerm: formatNumber(latestImported?.reconThirdTerm ?? derived.reconThirdTerm),
+    reconMarchEnd: formatNumber(latestImported?.reconApril ?? derived.reconMarchEnd),
+    sourceLabel: latestImported ? "Imported workbook formula" : "Derived from collection history"
+  };
+}
+
+function calculateReconciliationAmount(collections, monthLimit) {
+  return collections
+    .filter((item) => {
+      const monthIndex = academicMonthIndex(item.monthPaid);
+      return monthIndex >= 0 && monthIndex < monthLimit;
+    })
+    .reduce(
+      (total, item) =>
+        total +
+        Number(item.classRemittedAmount || 0) +
+        Number(item.vanRemittedAmount || 0) +
+        Number(item.pendingCurrentYearPaidAmount || 0) +
+        Number(item.pendingPreviousYearPaidAmount || 0),
+      0
+    );
 }
 
 function nullableNumber(value) {
@@ -1454,6 +2063,20 @@ function compareClassNames(left, right) {
   return String(left || "").localeCompare(String(right || ""));
 }
 
+function academicMonthIndex(value) {
+  return monthOptions.indexOf(normalizeMonthName(value));
+}
+
+function compareMonthNames(left, right) {
+  return academicMonthIndex(left) - academicMonthIndex(right);
+}
+
+function normalizeMonthName(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  const matched = monthOptions.find((month) => month.toLowerCase() === normalized);
+  return matched || "";
+}
+
 function normalizeClassName(value) {
   const normalized = String(value || "").trim().replace(/\./g, "").toUpperCase();
   const aliases = {
@@ -1469,21 +2092,6 @@ function normalizeClassName(value) {
     VII: "VII"
   };
   return aliases[normalized] || normalized;
-}
-
-function compareMonthNames(left, right) {
-  const leftIndex = monthOptions.indexOf(left);
-  const rightIndex = monthOptions.indexOf(right);
-  if (leftIndex >= 0 && rightIndex >= 0) {
-    return leftIndex - rightIndex;
-  }
-  if (leftIndex >= 0) {
-    return -1;
-  }
-  if (rightIndex >= 0) {
-    return 1;
-  }
-  return String(left || "").localeCompare(String(right || ""));
 }
 
 let emblemCachePromise;
@@ -1539,6 +2147,11 @@ function stringifyCell(value) {
   return String(value ?? "");
 }
 
+function exportCellValue(value) {
+  const text = String(stringifyCell(value) ?? "");
+  return text.replace(/₹\s*/g, "");
+}
+
 function slugify(value) {
   return String(value || "report")
     .toLowerCase()
@@ -1561,6 +2174,31 @@ function thinBorder() {
     bottom: { style: "thin", color: { argb: "D7E3F4" } },
     right: { style: "thin", color: { argb: "D7E3F4" } }
   };
+}
+
+function columnLetter(index) {
+  let current = index;
+  let result = "";
+  while (current > 0) {
+    const remainder = (current - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    current = Math.floor((current - 1) / 26);
+  }
+  return result || "A";
+}
+
+function clearWorksheetArea(worksheet, startRow, startCol, endRow, endCol) {
+  for (let rowIndex = startRow; rowIndex <= endRow; rowIndex += 1) {
+    for (let colIndex = startCol; colIndex <= endCol; colIndex += 1) {
+      const cell = worksheet.getRow(rowIndex).getCell(colIndex);
+      cell.border = {};
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFFFFF" }
+      };
+    }
+  }
 }
 
 function buildCollectionPreview(form, student) {

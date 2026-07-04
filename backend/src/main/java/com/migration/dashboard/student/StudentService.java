@@ -7,14 +7,17 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class StudentService {
 
     private final StudentRepository studentRepository;
+    private final StudentChangeRequestService changeRequestService;
 
-    public StudentService(StudentRepository studentRepository) {
+    public StudentService(StudentRepository studentRepository, StudentChangeRequestService changeRequestService) {
         this.studentRepository = studentRepository;
+        this.changeRequestService = changeRequestService;
     }
 
     public List<StudentResponse> getStudents() {
@@ -29,12 +32,21 @@ public class StudentService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
     }
 
+    public Optional<Student> findByStudentName(String studentName) {
+        if (studentName == null || studentName.isBlank()) {
+            return Optional.empty();
+        }
+        return studentRepository.findFirstByStudentNameIgnoreCase(studentName.trim());
+    }
+
     public StudentResponse createStudent(StudentRequest request) {
         String code = request.studentCode().trim();
         if (studentRepository.existsByStudentCode(code)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Student code already exists");
         }
-        return StudentResponse.from(studentRepository.save(map(new Student(), request)));
+        Student saved = studentRepository.save(map(new Student(), request));
+        changeRequestService.recordCreate(saved, request);
+        return StudentResponse.from(saved);
     }
 
     public StudentResponse updateStudent(Long id, StudentRequest request) {
@@ -55,6 +67,10 @@ public class StudentService {
         target.setGender(student.getGender());
         target.setSiblingReference(student.getSiblingReference());
         target.setBoardingPoint(student.getBoardingPoint());
+        target.setParentName(student.getParentName());
+        target.setParentRelation(student.getParentRelation());
+        target.setParentMobile(student.getParentMobile());
+        target.setParentEmail(student.getParentEmail());
         target.setClassFee(student.getClassFee());
         target.setVanFee(student.getVanFee());
         target.setTotalFee(student.getTotalFee());
@@ -70,9 +86,19 @@ public class StudentService {
         student.setGender(blankToNull(request.gender()));
         student.setSiblingReference(blankToNull(request.siblingReference()));
         student.setBoardingPoint(blankToNull(request.boardingPoint()));
+        student.setParentName(blankToNull(request.parentName()));
+        student.setParentRelation(blankToNull(request.parentRelation()));
+        student.setParentMobile(blankToNull(request.parentMobile()));
+        student.setParentEmail(blankToNull(request.parentEmail()));
         student.setClassFee(request.classFee());
         student.setVanFee(request.vanFee());
         student.setTotalFee(request.classFee().add(request.vanFee() == null ? BigDecimal.ZERO : request.vanFee()));
+        if (request.changeRemark() != null && !request.changeRemark().isBlank()) {
+            student.setLastChangeRemark(request.changeRemark().trim());
+        }
+        if (request.effectiveDate() != null) {
+            student.setLastChangeEffectiveDate(request.effectiveDate());
+        }
         return student;
     }
 
