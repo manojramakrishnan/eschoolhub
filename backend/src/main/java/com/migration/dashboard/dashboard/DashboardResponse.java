@@ -10,7 +10,14 @@ public record DashboardResponse(
         BigDecimal totalOutstanding,
         List<ClassSummary> classSummaries,
         List<MonthCollectionSummary> monthSummaries,
-        List<PendingStatusResponse> pendingStatuses
+        List<PendingStatusResponse> pendingStatuses,
+        String activeAcademicYear,
+        List<String> cumulativeMonths,
+        List<CombinedStatusSummary> classCombinedStatuses,
+        List<CumulativeBucketSummary> classCumulativeStatuses,
+        List<OldPendingTrendPoint> oldPendingTrend,
+        List<VanCombinedStatusSummary> vanCombinedStatuses,
+        List<CumulativeBucketSummary> vanCumulativeStatuses
 ) {
     public record ClassSummary(
             String standard,
@@ -25,6 +32,41 @@ public record DashboardResponse(
             String month,
             long paidCount,
             long unpaidCount
+    ) {
+    }
+
+    public record CombinedStatusSummary(
+            String standard,
+            long quantity,
+            List<MonthStatus> monthStatuses
+    ) {
+    }
+
+    public record VanCombinedStatusSummary(
+            String standard,
+            long quantity,
+            long users,
+            List<MonthStatus> monthStatuses
+    ) {
+    }
+
+    public record MonthStatus(
+            String month,
+            long paidCount,
+            long unpaidCount
+    ) {
+    }
+
+    public record CumulativeBucketSummary(
+            String standard,
+            long quantity,
+            List<Long> bucketCounts
+    ) {
+    }
+
+    public record OldPendingTrendPoint(
+            String periodLabel,
+            BigDecimal remainingAmount
     ) {
     }
 }

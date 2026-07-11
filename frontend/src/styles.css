@@ -701,10 +701,18 @@ button {
   background: rgba(255, 255, 255, 0.03);
 }
 
+.table-shell.compact {
+  margin-right: auto;
+}
+
 .modern-table {
   width: 100%;
   border-collapse: collapse;
   min-width: 760px;
+}
+
+.modern-table.compact {
+  min-width: 640px;
 }
 
 .modern-table th,
@@ -727,6 +735,20 @@ button {
 
 .modern-table td {
   color: rgba(236, 243, 251, 0.86);
+}
+
+.modern-table.compact th,
+.modern-table.compact td {
+  padding: 10px 12px;
+}
+
+.modern-table.compact th {
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+}
+
+.modern-table.compact td {
+  font-size: 0.9rem;
 }
 
 .modern-table tbody tr:hover td {

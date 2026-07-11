@@ -18,6 +18,7 @@ const roleOptions = [
 
 const adminTabs = [
   { id: "dashboard", label: "Dashboard View", caption: "Synopsis and status" },
+  { id: "cumulative", label: "Cumulative View", caption: "Paid and pending rollups" },
   { id: "students", label: "Student Fee Information", caption: "Fee master and student setup" },
   { id: "collections", label: "Fee Collection Information", caption: "Entry and register" },
   { id: "bulk-upload", label: "Bulk File Upload", caption: "Workbook import" }
@@ -110,7 +111,7 @@ function academicYearOptions(today = new Date()) {
 const experienceCards = [
   {
     title: "Admin login with real workflow",
-    description: "Admins land directly into the four-tab SEMS workspace with dashboard, fee master, collections, and upload."
+    description: "Admins land directly into the SEMS workspace with dashboard, cumulative view, fee master, collections, and upload."
   },
   {
     title: "Modernized without changing rules",
@@ -203,12 +204,12 @@ function App() {
             <p className="eyebrow">School management system</p>
             <img className="school-emblem" src="/school-emblem.png" alt="School emblem" />
             <p className="lead">
-              Sign in as an administrator to open the original four-tab SEMS workspace in a more polished interface,
+              Sign in as an administrator to open the SEMS workspace in a more polished interface,
               or use the parent portal preview for family-facing access.
             </p>
 
             <div className="hero-metrics">
-              <MetricTile label="Admin tabs restored" value="04" />
+              <MetricTile label="Admin tabs restored" value="05" />
               <MetricTile label="Portals" value="02" />
               <MetricTile label="Stack" value="Spring + React" />
             </div>
@@ -308,7 +309,14 @@ function AdminWorkspace({ session, onLogout }) {
     totalOutstanding: 0,
     classSummaries: [],
     monthSummaries: [],
-    pendingStatuses: []
+    pendingStatuses: [],
+    activeAcademicYear: "",
+    cumulativeMonths: [],
+    classCombinedStatuses: [],
+    classCumulativeStatuses: [],
+    oldPendingTrend: [],
+    vanCombinedStatuses: [],
+    vanCumulativeStatuses: []
   });
   const [students, setStudents] = useState([]);
   const [studentChangeRequests, setStudentChangeRequests] = useState([]);
@@ -336,6 +344,7 @@ function AdminWorkspace({ session, onLogout }) {
   const [feeStatusPage, setFeeStatusPage] = useState(1);
   const [feeStatusPageSize, setFeeStatusPageSize] = useState(10);
   const [feeStatusClassFilter, setFeeStatusClassFilter] = useState("ALL");
+  const [feeStatusStudentFilter, setFeeStatusStudentFilter] = useState("ALL");
   const [feeMasterPage, setFeeMasterPage] = useState(1);
   const [feeMasterPageSize, setFeeMasterPageSize] = useState(10);
   const [changeApprovalPage, setChangeApprovalPage] = useState(1);
@@ -431,6 +440,17 @@ function AdminWorkspace({ session, onLogout }) {
       ),
     [students, dashboard.classSummaries]
   );
+  const dashboardStudentOptions = useMemo(
+    () =>
+      [...dashboard.pendingStatuses]
+        .filter((item) => feeStatusClassFilter === "ALL" || normalizeClassName(item.standard) === feeStatusClassFilter)
+        .sort((left, right) => left.studentName.localeCompare(right.studentName))
+        .map((item) => ({
+          id: String(item.studentId),
+          label: `${item.studentName} (${item.standard})`
+        })),
+    [dashboard.pendingStatuses, feeStatusClassFilter]
+  );
   const classSummaryRows = useMemo(
     () =>
       [...dashboard.classSummaries]
@@ -442,6 +462,7 @@ function AdminWorkspace({ session, onLogout }) {
     () =>
       [...dashboard.pendingStatuses]
         .filter((item) => feeStatusClassFilter === "ALL" || normalizeClassName(item.standard) === feeStatusClassFilter)
+        .filter((item) => feeStatusStudentFilter === "ALL" || String(item.studentId) === feeStatusStudentFilter)
         .sort((left, right) => compareClassNames(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
         .map((item) => [
           item.studentName,
@@ -452,7 +473,7 @@ function AdminWorkspace({ session, onLogout }) {
           formatCurrency(item.totalOutstanding),
           formatCurrency(item.advanceAmount)
         ]),
-    [dashboard.pendingStatuses, feeStatusClassFilter]
+    [dashboard.pendingStatuses, feeStatusClassFilter, feeStatusStudentFilter]
   );
   const feeMasterRows = useMemo(
     () =>
@@ -496,6 +517,100 @@ function AdminWorkspace({ session, onLogout }) {
   const classSummaryColumns = ["Class", "Students", "Monthly Demand", "Outstanding"];
   const monthlyPaidColumns = ["Month", ...classOrder];
   const feeStatusColumns = ["Student", "Class", "Latest Fee Month", "C-Yr Pending", "P-Yr Pending", "Outstanding", "Advance"];
+  const feeStatusExportTitle = useMemo(() => {
+    const titleParts = ["Fee Paid Status As Of Today"];
+    if (feeStatusClassFilter !== "ALL") {
+      titleParts.push(feeStatusClassFilter);
+    }
+    if (feeStatusStudentFilter !== "ALL") {
+      const student = dashboard.pendingStatuses.find((item) => String(item.studentId) === feeStatusStudentFilter);
+      if (student) {
+        titleParts.push(student.studentName);
+      }
+    }
+    return titleParts.join(" - ");
+  }, [dashboard.pendingStatuses, feeStatusClassFilter, feeStatusStudentFilter]);
+  const cumulativeMonthColumns = useMemo(
+    () => ["Class", "Qty", ...dashboard.cumulativeMonths.map((month) => shortMonthLabel(month))],
+    [dashboard.cumulativeMonths]
+  );
+  const oldPendingColumns = ["Period", "Remaining Old Pending"];
+  const classCombinedColumns = useMemo(
+    () => [
+      "Class",
+      "Qty",
+      ...dashboard.cumulativeMonths.flatMap((month) => [`${shortMonthLabel(month)} P`, `${shortMonthLabel(month)} NP`])
+    ],
+    [dashboard.cumulativeMonths]
+  );
+  const classCombinedRows = useMemo(
+    () =>
+      [...(dashboard.classCombinedStatuses || [])]
+        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .map((item) => [
+          item.standard,
+          item.quantity,
+          ...dashboard.cumulativeMonths.flatMap((month) => {
+            const match = item.monthStatuses?.find((status) => status.month === month);
+            return [match?.paidCount ?? 0, match?.unpaidCount ?? 0];
+          })
+        ]),
+    [dashboard.classCombinedStatuses, dashboard.cumulativeMonths]
+  );
+  const classCumulativeRows = useMemo(
+    () =>
+      [...(dashboard.classCumulativeStatuses || [])]
+        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .map((item) => [
+          item.standard,
+          item.quantity,
+          ...dashboard.cumulativeMonths.map((_, index) => item.bucketCounts?.[index] ?? 0)
+        ]),
+    [dashboard.classCumulativeStatuses, dashboard.cumulativeMonths]
+  );
+  const oldPendingRows = useMemo(
+    () =>
+      (dashboard.oldPendingTrend || []).map((item) => [
+        item.periodLabel,
+        formatCurrency(item.remainingAmount)
+      ]),
+    [dashboard.oldPendingTrend]
+  );
+  const vanCombinedColumns = useMemo(
+    () => [
+      "Class",
+      "Qty",
+      "Users",
+      ...dashboard.cumulativeMonths.flatMap((month) => [`${shortMonthLabel(month)} P`, `${shortMonthLabel(month)} NP`])
+    ],
+    [dashboard.cumulativeMonths]
+  );
+  const vanCombinedRows = useMemo(
+    () =>
+      [...(dashboard.vanCombinedStatuses || [])]
+        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .map((item) => [
+          item.standard,
+          item.quantity,
+          item.users,
+          ...dashboard.cumulativeMonths.flatMap((month) => {
+            const match = item.monthStatuses?.find((status) => status.month === month);
+            return [match?.paidCount ?? 0, match?.unpaidCount ?? 0];
+          })
+        ]),
+    [dashboard.vanCombinedStatuses, dashboard.cumulativeMonths]
+  );
+  const vanCumulativeRows = useMemo(
+    () =>
+      [...(dashboard.vanCumulativeStatuses || [])]
+        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .map((item) => [
+          item.standard,
+          item.quantity,
+          ...dashboard.cumulativeMonths.map((_, index) => item.bucketCounts?.[index] ?? 0)
+        ]),
+    [dashboard.vanCumulativeStatuses, dashboard.cumulativeMonths]
+  );
 
   const handleStudentChange = ({ target }) => {
     const value = target.type === "checkbox" ? target.checked : target.value;
@@ -899,7 +1014,7 @@ function AdminWorkspace({ session, onLogout }) {
         <section className="dashboard-hero">
           <div className="dashboard-hero-copy">
             <p className="eyebrow">Admin workspace</p>
-            <h1>SEMS dashboard with the original four functional tabs, redesigned for a cleaner modern workflow.</h1>
+            <h1>SEMS dashboard with the core admin tabs, redesigned for a cleaner modern workflow.</h1>
             <p className="lead">
               Signed in as {session.email}. The business rules and tab structure stay the same, while the
               dashboard, tables, and forms use a more refined product-style layout.
@@ -1000,6 +1115,7 @@ function AdminWorkspace({ session, onLogout }) {
                         value={feeStatusClassFilter}
                         onChange={(event) => {
                           setFeeStatusClassFilter(event.target.value);
+                          setFeeStatusStudentFilter("ALL");
                           setFeeStatusPage(1);
                         }}
                       >
@@ -1011,25 +1127,26 @@ function AdminWorkspace({ session, onLogout }) {
                         ))}
                       </select>
                     </label>
+                    <label className="page-size-control">
+                      <span>Student</span>
+                      <select
+                        value={feeStatusStudentFilter}
+                        onChange={(event) => {
+                          setFeeStatusStudentFilter(event.target.value);
+                          setFeeStatusPage(1);
+                        }}
+                      >
+                        <option value="ALL">All Students</option>
+                        {dashboardStudentOptions.map((student) => (
+                          <option key={student.id} value={student.id}>
+                            {student.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <PanelActions
-                      onExcel={() =>
-                        exportTableToExcel(
-                          feeStatusClassFilter === "ALL"
-                            ? "Fee Paid Status As Of Today"
-                            : `Fee Paid Status As Of Today - ${feeStatusClassFilter}`,
-                          feeStatusColumns,
-                          feeStatusRows
-                        )
-                      }
-                      onPdf={() =>
-                        exportTableToPdf(
-                          feeStatusClassFilter === "ALL"
-                            ? "Fee Paid Status As Of Today"
-                            : `Fee Paid Status As Of Today - ${feeStatusClassFilter}`,
-                          feeStatusColumns,
-                          feeStatusRows
-                        )
-                      }
+                      onExcel={() => exportTableToExcel(feeStatusExportTitle, feeStatusColumns, feeStatusRows)}
+                      onPdf={() => exportTableToPdf(feeStatusExportTitle, feeStatusColumns, feeStatusRows)}
                     />
                   </div>
                 }
@@ -1045,6 +1162,104 @@ function AdminWorkspace({ session, onLogout }) {
                     setFeeStatusPageSize(size);
                     setFeeStatusPage(1);
                   }}
+                />
+              </Panel>
+            </Panel>
+          </section>
+        ) : null}
+
+        {activeTab === "cumulative" ? (
+          <section className="view-panel">
+            <Panel
+              title="Cumulative View"
+              subtitle={`Workbook-inspired cumulative fee analysis${dashboard.activeAcademicYear ? ` for ${dashboard.activeAcademicYear}` : ""}.`}
+            >
+              <Panel
+                title="Not Paid & Paid Combined Status View For Class"
+                subtitle="Paid and unpaid class-fee counts by class across the available academic months."
+                actions={
+                  <PanelActions
+                    onExcel={() => exportTableToExcel("Class Fee Combined Status", classCombinedColumns, classCombinedRows)}
+                    onPdf={() => exportTableToPdf("Class Fee Combined Status", classCombinedColumns, classCombinedRows)}
+                  />
+                }
+              >
+                <DataTable
+                  columns={classCombinedColumns}
+                  rows={classCombinedRows}
+                  emptyText="No class cumulative status data yet."
+                  compact
+                />
+              </Panel>
+
+              <Panel
+                title="Not Paid Cumulative Month View"
+                subtitle="Student counts bucketed by how many class-fee months remain unpaid."
+                actions={
+                  <PanelActions
+                    onExcel={() => exportTableToExcel("Class Fee Cumulative Month View", cumulativeMonthColumns, classCumulativeRows)}
+                    onPdf={() => exportTableToPdf("Class Fee Cumulative Month View", cumulativeMonthColumns, classCumulativeRows)}
+                  />
+                }
+              >
+                <DataTable
+                  columns={cumulativeMonthColumns}
+                  rows={classCumulativeRows}
+                  emptyText="No class cumulative month data yet."
+                  compact
+                />
+              </Panel>
+
+              <Panel
+                title="Old Pending 25-26 Status View"
+                subtitle="Opening previous-year pending balance reduced over each recorded payment period."
+                actions={
+                  <PanelActions
+                    onExcel={() => exportTableToExcel("Old Pending Status View", oldPendingColumns, oldPendingRows)}
+                    onPdf={() => exportTableToPdf("Old Pending Status View", oldPendingColumns, oldPendingRows)}
+                  />
+                }
+              >
+                <DataTable
+                  columns={oldPendingColumns}
+                  rows={oldPendingRows}
+                  emptyText="No previous-year pending trend data yet."
+                />
+              </Panel>
+
+              <Panel
+                title="Not Paid & Paid Combined Status View For Van"
+                subtitle="Van-fee users, paid counts, and unpaid counts by class for the available academic months."
+                actions={
+                  <PanelActions
+                    onExcel={() => exportTableToExcel("Van Fee Combined Status", vanCombinedColumns, vanCombinedRows)}
+                    onPdf={() => exportTableToPdf("Van Fee Combined Status", vanCombinedColumns, vanCombinedRows)}
+                  />
+                }
+              >
+                <DataTable
+                  columns={vanCombinedColumns}
+                  rows={vanCombinedRows}
+                  emptyText="No van cumulative status data yet."
+                  compact
+                />
+              </Panel>
+
+              <Panel
+                title="Not Paid Cumulative Month View For Van"
+                subtitle="Van-user counts bucketed by cumulative unpaid van-fee months."
+                actions={
+                  <PanelActions
+                    onExcel={() => exportTableToExcel("Van Fee Cumulative Month View", cumulativeMonthColumns, vanCumulativeRows)}
+                    onPdf={() => exportTableToPdf("Van Fee Cumulative Month View", cumulativeMonthColumns, vanCumulativeRows)}
+                  />
+                }
+              >
+                <DataTable
+                  columns={cumulativeMonthColumns}
+                  rows={vanCumulativeRows}
+                  emptyText="No van cumulative month data yet."
+                  compact
                 />
               </Panel>
             </Panel>
@@ -1799,10 +2014,10 @@ function SearchableStudentField({ students, value, onSelect, placeholder }) {
   );
 }
 
-function DataTable({ columns, rows, emptyText }) {
+function DataTable({ columns, rows, emptyText, compact = false }) {
   return (
-    <div className="table-shell">
-      <table className="modern-table">
+    <div className={compact ? "table-shell compact" : "table-shell"}>
+      <table className={compact ? "modern-table compact" : "modern-table"}>
         <thead>
           <tr>
             {columns.map((column) => (
@@ -1832,7 +2047,7 @@ function DataTable({ columns, rows, emptyText }) {
   );
 }
 
-function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageChange, onPageSizeChange }) {
+function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageChange, onPageSizeChange, compact = false }) {
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
@@ -1871,7 +2086,7 @@ function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageCh
           </button>
         </div>
       </div>
-      <DataTable columns={columns} rows={visibleRows} emptyText={emptyText} />
+      <DataTable columns={columns} rows={visibleRows} emptyText={emptyText} compact={compact} />
     </div>
   );
 }
@@ -2031,6 +2246,11 @@ function normalizeMonthName(value) {
   const normalized = String(value || "").trim().toLowerCase();
   const matched = monthOptions.find((month) => month.toLowerCase() === normalized);
   return matched || "";
+}
+
+function shortMonthLabel(value) {
+  const normalized = normalizeMonthName(value);
+  return normalized ? normalized.slice(0, 3) : String(value || "").slice(0, 3);
 }
 
 function normalizeClassName(value) {

@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 @Service
@@ -47,7 +49,8 @@ public class ParentDashboardService {
         Student student = studentService.findByStudentName(account.getStudentName())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No student record is linked to this parent account yet."));
 
-        Optional<FeeCollection> latestCollection = feeCollectionRepository.findByStudentIdOrderByReceiptEntryDateDescIdDesc(student.getId()).stream().findFirst();
+        Optional<FeeCollection> latestCollection = feeCollectionRepository.findByStudentIdOrderByReceiptEntryDateDescIdDesc(student.getId()).stream()
+                .max(this::compareCollectionsByLatestState);
         Optional<SmsAlert> latestAlert = smsAlertService.latestForStudent(student.getId());
 
         BigDecimal classPending = positive(latestCollection.map(FeeCollection::getClassBalanceToBePaid).orElse(BigDecimal.ZERO));
@@ -80,5 +83,43 @@ public class ParentDashboardService {
             return BigDecimal.ZERO;
         }
         return value;
+    }
+
+    private int compareCollectionsByLatestState(FeeCollection left, FeeCollection right) {
+        LocalDateTime leftUpdated = left.getUpdatedAt();
+        LocalDateTime rightUpdated = right.getUpdatedAt();
+        int updatedComparison = compareNullable(leftUpdated, rightUpdated);
+        if (updatedComparison != 0) {
+            return updatedComparison;
+        }
+
+        LocalDateTime leftCreated = left.getCreatedAt();
+        LocalDateTime rightCreated = right.getCreatedAt();
+        int createdComparison = compareNullable(leftCreated, rightCreated);
+        if (createdComparison != 0) {
+            return createdComparison;
+        }
+
+        LocalDate leftReceipt = left.getReceiptEntryDate();
+        LocalDate rightReceipt = right.getReceiptEntryDate();
+        int receiptComparison = compareNullable(leftReceipt, rightReceipt);
+        if (receiptComparison != 0) {
+            return receiptComparison;
+        }
+
+        return compareNullable(left.getId(), right.getId());
+    }
+
+    private <T extends Comparable<? super T>> int compareNullable(T left, T right) {
+        if (left == null && right == null) {
+            return 0;
+        }
+        if (left == null) {
+            return -1;
+        }
+        if (right == null) {
+            return 1;
+        }
+        return left.compareTo(right);
     }
 }
