@@ -89,9 +89,9 @@ public class FeeCollectionService {
         collection.setReconApril(request.reconApril());
 
         LocalDate feeReferenceDate = resolveFeeReferenceDate(receiptDate, normalizedMonthPaid);
-        // Workbook briefing uses the 15th as the fine trigger date for van fee.
-        LocalDate vanDueDate = feeReferenceDate.withDayOfMonth(15);
-        LocalDate classDueDate = feeReferenceDate.withDayOfMonth(25);
+        LocalDate monthEndDate = feeReferenceDate.withDayOfMonth(feeReferenceDate.lengthOfMonth());
+        LocalDate vanDueDate = monthEndDate;
+        LocalDate classDueDate = monthEndDate;
 
         BigDecimal vanAmount = student.isUsesVan() ? student.getVanFee() : BigDecimal.ZERO;
         BigDecimal classAmount = student.getClassFee();

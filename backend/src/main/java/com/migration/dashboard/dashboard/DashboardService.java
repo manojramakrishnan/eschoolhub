@@ -2,6 +2,7 @@ package com.migration.dashboard.dashboard;
 
 import com.migration.dashboard.collection.FeeCollection;
 import com.migration.dashboard.collection.FeeCollectionService;
+import com.migration.dashboard.schoolclass.ClassMasterService;
 import com.migration.dashboard.shared.MonthName;
 import com.migration.dashboard.student.Student;
 import com.migration.dashboard.student.StudentRepository;
@@ -24,15 +25,22 @@ public class DashboardService {
 
     private final StudentRepository studentRepository;
     private final FeeCollectionService feeCollectionService;
+    private final ClassMasterService classMasterService;
 
-    public DashboardService(StudentRepository studentRepository, FeeCollectionService feeCollectionService) {
+    public DashboardService(
+            StudentRepository studentRepository,
+            FeeCollectionService feeCollectionService,
+            ClassMasterService classMasterService
+    ) {
         this.studentRepository = studentRepository;
         this.feeCollectionService = feeCollectionService;
+        this.classMasterService = classMasterService;
     }
 
     public DashboardResponse getDashboard() {
         List<Student> students = studentRepository.findAll();
         List<FeeCollection> collections = feeCollectionService.getAllCollectionEntities();
+        List<String> orderedClasses = mergeClassNames(classMasterService.getOrderedActiveClassNames(), students, collections);
         String activeAcademicYear = resolveActiveAcademicYear(collections);
         List<FeeCollection> activeAcademicYearCollections = collections.stream()
                 .filter(entry -> Objects.equals(activeAcademicYear, entry.getAcademicYear()))
@@ -54,27 +62,27 @@ public class DashboardService {
                 .map(entry -> positive(entry.getAdvanceBalance()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        List<DashboardResponse.ClassSummary> classSummaries = students.stream()
-                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()))
-                .entrySet()
-                .stream()
-                .sorted(Map.Entry.comparingByKey())
-                .map(entry -> {
-                    BigDecimal demand = entry.getValue().stream()
+        Map<String, List<Student>> studentsByClass = students.stream()
+                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()));
+
+        List<DashboardResponse.ClassSummary> classSummaries = orderedClasses.stream()
+                .map(standard -> {
+                    List<Student> classStudents = studentsByClass.getOrDefault(standard, List.of());
+                    BigDecimal demand = classStudents.stream()
                             .map(Student::getTotalFee)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
-                    BigDecimal outstanding = entry.getValue().stream()
+                    BigDecimal outstanding = classStudents.stream()
                             .map(Student::getId)
                             .map(latestCollectionByStudent::get)
                             .filter(item -> item != null)
                             .map(FeeCollection::getAdvanceBalance)
                             .map(this::positive)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
-                    return new DashboardResponse.ClassSummary(entry.getKey(), entry.getValue().size(), demand, outstanding);
+                    return new DashboardResponse.ClassSummary(standard, classStudents.size(), demand, outstanding);
                 })
                 .toList();
 
-        List<DashboardResponse.MonthCollectionSummary> monthSummaries = buildMonthSummaries(students, collections);
+        List<DashboardResponse.MonthCollectionSummary> monthSummaries = buildMonthSummaries(students, collections, orderedClasses);
 
         List<PendingStatusResponse> pendingStatuses = latestCollectionByStudent.values().stream()
                 .map(entry -> new PendingStatusResponse(
@@ -93,11 +101,11 @@ public class DashboardService {
                         .thenComparing(PendingStatusResponse::studentName))
                 .toList();
 
-        List<DashboardResponse.CombinedStatusSummary> classCombinedStatuses = buildClassCombinedStatuses(students, activeAcademicYearCollections, cumulativeMonths);
-        List<DashboardResponse.CumulativeBucketSummary> classCumulativeStatuses = buildClassCumulativeStatuses(students, activeAcademicYearCollections, cumulativeMonths);
+        List<DashboardResponse.CombinedStatusSummary> classCombinedStatuses = buildClassCombinedStatuses(students, activeAcademicYearCollections, cumulativeMonths, orderedClasses);
+        List<DashboardResponse.CumulativeBucketSummary> classCumulativeStatuses = buildClassCumulativeStatuses(students, activeAcademicYearCollections, cumulativeMonths, orderedClasses);
         List<DashboardResponse.OldPendingTrendPoint> oldPendingTrend = buildOldPendingTrend(students, activeAcademicYearCollections);
-        List<DashboardResponse.VanCombinedStatusSummary> vanCombinedStatuses = buildVanCombinedStatuses(students, activeAcademicYearCollections, cumulativeMonths);
-        List<DashboardResponse.CumulativeBucketSummary> vanCumulativeStatuses = buildVanCumulativeStatuses(students, activeAcademicYearCollections, cumulativeMonths);
+        List<DashboardResponse.VanCombinedStatusSummary> vanCombinedStatuses = buildVanCombinedStatuses(students, activeAcademicYearCollections, cumulativeMonths, orderedClasses);
+        List<DashboardResponse.CumulativeBucketSummary> vanCumulativeStatuses = buildVanCumulativeStatuses(students, activeAcademicYearCollections, cumulativeMonths, orderedClasses);
 
         return new DashboardResponse(
                 students.size(),
@@ -117,7 +125,7 @@ public class DashboardService {
         );
     }
 
-    private List<DashboardResponse.MonthCollectionSummary> buildMonthSummaries(List<Student> students, List<FeeCollection> collections) {
+    private List<DashboardResponse.MonthCollectionSummary> buildMonthSummaries(List<Student> students, List<FeeCollection> collections, List<String> orderedClasses) {
         Map<String, Long> studentCountByClass = students.stream()
                 .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.counting()));
 
@@ -134,7 +142,8 @@ public class DashboardService {
         }
 
         List<DashboardResponse.MonthCollectionSummary> items = new ArrayList<>();
-        studentCountByClass.forEach((standard, count) -> {
+        orderedClasses.forEach((standard) -> {
+            long count = studentCountByClass.getOrDefault(standard, 0L);
             for (String month : MonthName.ACADEMIC_MONTHS) {
                 long paid = paidByClassMonth.getOrDefault(standard, Map.of()).getOrDefault(month, 0L);
                 items.add(new DashboardResponse.MonthCollectionSummary(standard, month, paid, Math.max(0, count - paid)));
@@ -154,42 +163,46 @@ public class DashboardService {
     private List<DashboardResponse.CombinedStatusSummary> buildClassCombinedStatuses(
             List<Student> students,
             List<FeeCollection> collections,
-            List<String> months
+            List<String> months,
+            List<String> orderedClasses
     ) {
         Map<String, Map<String, FeeCollection>> latestByStudentAndMonth = latestByStudentAndMonth(collections);
+        Map<String, List<Student>> studentsByClass = students.stream()
+                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()));
 
-        return students.stream()
-                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()))
-                .entrySet()
-                .stream()
-                .map(entry -> new DashboardResponse.CombinedStatusSummary(
-                        entry.getKey(),
-                        entry.getValue().size(),
+        return orderedClasses.stream()
+                .map(standard -> {
+                    List<Student> classStudents = studentsByClass.getOrDefault(standard, List.of());
+                    return new DashboardResponse.CombinedStatusSummary(
+                        standard,
+                        classStudents.size(),
                         months.stream()
-                                .map(month -> buildMonthStatus(entry.getValue(), latestByStudentAndMonth, month, false))
+                                .map(month -> buildMonthStatus(classStudents, latestByStudentAndMonth, month, false))
                                 .toList()
-                ))
+                    );
+                })
                 .toList();
     }
 
     private List<DashboardResponse.VanCombinedStatusSummary> buildVanCombinedStatuses(
             List<Student> students,
             List<FeeCollection> collections,
-            List<String> months
+            List<String> months,
+            List<String> orderedClasses
     ) {
         Map<String, Map<String, FeeCollection>> latestByStudentAndMonth = latestByStudentAndMonth(collections);
+        Map<String, List<Student>> studentsByClass = students.stream()
+                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()));
 
-        return students.stream()
-                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()))
-                .entrySet()
-                .stream()
-                .map(entry -> {
-                    List<Student> vanUsers = entry.getValue().stream()
+        return orderedClasses.stream()
+                .map(standard -> {
+                    List<Student> classStudents = studentsByClass.getOrDefault(standard, List.of());
+                    List<Student> vanUsers = classStudents.stream()
                             .filter(Student::isUsesVan)
                             .toList();
                     return new DashboardResponse.VanCombinedStatusSummary(
-                            entry.getKey(),
-                            entry.getValue().size(),
+                            standard,
+                            classStudents.size(),
                             vanUsers.size(),
                             months.stream()
                                     .map(month -> buildMonthStatus(vanUsers, latestByStudentAndMonth, month, true))
@@ -214,12 +227,14 @@ public class DashboardService {
     private List<DashboardResponse.CumulativeBucketSummary> buildClassCumulativeStatuses(
             List<Student> students,
             List<FeeCollection> collections,
-            List<String> months
+            List<String> months,
+            List<String> orderedClasses
     ) {
         Map<String, Map<String, FeeCollection>> latestByStudentAndMonth = latestByStudentAndMonth(collections);
+        Map<String, List<Student>> studentsByClass = students.stream()
+                .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()));
         return buildCumulativeBucketStatuses(
-                students.stream()
-                        .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList())),
+                orderedClassMap(orderedClasses, studentsByClass),
                 latestByStudentAndMonth,
                 months,
                 false
@@ -229,13 +244,14 @@ public class DashboardService {
     private List<DashboardResponse.CumulativeBucketSummary> buildVanCumulativeStatuses(
             List<Student> students,
             List<FeeCollection> collections,
-            List<String> months
+            List<String> months,
+            List<String> orderedClasses
     ) {
         Map<String, Map<String, FeeCollection>> latestByStudentAndMonth = latestByStudentAndMonth(collections);
         Map<String, List<Student>> byClass = students.stream()
                 .filter(Student::isUsesVan)
                 .collect(Collectors.groupingBy(Student::getStandard, LinkedHashMap::new, Collectors.toList()));
-        return buildCumulativeBucketStatuses(byClass, latestByStudentAndMonth, months, true);
+        return buildCumulativeBucketStatuses(orderedClassMap(orderedClasses, byClass), latestByStudentAndMonth, months, true);
     }
 
     private List<DashboardResponse.CumulativeBucketSummary> buildCumulativeBucketStatuses(
@@ -388,6 +404,20 @@ public class DashboardService {
     private String formatWeekLabel(LocalDate date) {
         int weekOfMonth = ((date.getDayOfMonth() - 1) / 7) + 1;
         return MonthName.normalize(date.getMonth().name()) + " Wk-" + weekOfMonth;
+    }
+
+    private Map<String, List<Student>> orderedClassMap(List<String> orderedClasses, Map<String, List<Student>> source) {
+        Map<String, List<Student>> ordered = new LinkedHashMap<>();
+        orderedClasses.forEach(className -> ordered.put(className, source.getOrDefault(className, List.of())));
+        return ordered;
+    }
+
+    private List<String> mergeClassNames(List<String> orderedClasses, List<Student> students, List<FeeCollection> collections) {
+        LinkedHashMap<String, Boolean> merged = new LinkedHashMap<>();
+        orderedClasses.forEach(className -> merged.put(className, Boolean.TRUE));
+        students.stream().map(Student::getStandard).filter(Objects::nonNull).forEach(className -> merged.putIfAbsent(className, Boolean.TRUE));
+        collections.stream().map(item -> item.getStudent().getStandard()).filter(Objects::nonNull).forEach(className -> merged.putIfAbsent(className, Boolean.TRUE));
+        return new ArrayList<>(merged.keySet());
     }
 
     private <T extends Comparable<? super T>> int compareNullable(T left, T right) {

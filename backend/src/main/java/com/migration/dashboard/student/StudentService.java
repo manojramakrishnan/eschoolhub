@@ -1,5 +1,6 @@
 package com.migration.dashboard.student;
 
+import com.migration.dashboard.schoolclass.ClassMasterService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -14,15 +15,28 @@ public class StudentService {
 
     private final StudentRepository studentRepository;
     private final StudentChangeRequestService changeRequestService;
+    private final ClassMasterService classMasterService;
 
-    public StudentService(StudentRepository studentRepository, StudentChangeRequestService changeRequestService) {
+    public StudentService(
+            StudentRepository studentRepository,
+            StudentChangeRequestService changeRequestService,
+            ClassMasterService classMasterService
+    ) {
         this.studentRepository = studentRepository;
         this.changeRequestService = changeRequestService;
+        this.classMasterService = classMasterService;
     }
 
     public List<StudentResponse> getStudents() {
+        List<String> orderedClasses = classMasterService.getOrderedActiveClassNames();
         return studentRepository.findAll().stream()
-                .sorted(Comparator.comparing(Student::getStandard).thenComparing(Student::getStudentName))
+                .sorted((left, right) -> {
+                    int classComparison = compareClassNames(left.getStandard(), right.getStandard(), orderedClasses);
+                    if (classComparison != 0) {
+                        return classComparison;
+                    }
+                    return String.valueOf(left.getStudentName()).compareToIgnoreCase(String.valueOf(right.getStudentName()));
+                })
                 .map(StudentResponse::from)
                 .toList();
     }
@@ -104,5 +118,20 @@ public class StudentService {
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private int compareClassNames(String left, String right, List<String> orderedClasses) {
+        int leftIndex = orderedClasses.indexOf(left);
+        int rightIndex = orderedClasses.indexOf(right);
+        if (leftIndex >= 0 && rightIndex >= 0) {
+            return leftIndex - rightIndex;
+        }
+        if (leftIndex >= 0) {
+            return -1;
+        }
+        if (rightIndex >= 0) {
+            return 1;
+        }
+        return String.valueOf(left).compareToIgnoreCase(String.valueOf(right));
     }
 }

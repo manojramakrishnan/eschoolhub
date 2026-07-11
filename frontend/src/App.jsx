@@ -5,6 +5,7 @@ import autoTable from "jspdf-autotable";
 
 const LOGIN_API = "/api/auth/login";
 const DASHBOARD_API = "/api/dashboard";
+const CLASSES_API = "/api/classes";
 const STUDENTS_API = "/api/students";
 const STUDENT_CHANGE_REQUESTS_API = "/api/student-change-requests";
 const COLLECTIONS_API = "/api/collections";
@@ -19,7 +20,8 @@ const roleOptions = [
 const adminTabs = [
   { id: "dashboard", label: "Dashboard View", caption: "Synopsis and status" },
   { id: "cumulative", label: "Cumulative View", caption: "Paid and pending rollups" },
-  { id: "students", label: "Student Fee Information", caption: "Fee master and student setup" },
+  { id: "master", label: "Master", caption: "Classes, students, and parents" },
+  { id: "students", label: "Student Fee Information", caption: "Fee master overview" },
   { id: "collections", label: "Fee Collection Information", caption: "Entry and register" },
   { id: "bulk-upload", label: "Bulk File Upload", caption: "Workbook import" }
 ];
@@ -40,7 +42,7 @@ const monthOptions = [
 ];
 const paymentModeOptions = ["Office", "Online"];
 
-const classOrder = ["Play", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VII"];
+const defaultClassOrder = ["Play", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VII"];
 const pageSizeOptions = [10, 20, 50, 100];
 const emblemPath = "/school-emblem.png";
 
@@ -98,6 +100,14 @@ function createInitialCollectionForm() {
   };
 }
 
+function createInitialClassForm() {
+  return {
+    name: "",
+    displayOrder: "",
+    active: true
+  };
+}
+
 function academicYearOptions(today = new Date()) {
   const current = currentAcademicYear(today);
   const [startText] = current.split("-");
@@ -111,7 +121,7 @@ function academicYearOptions(today = new Date()) {
 const experienceCards = [
   {
     title: "Admin login with real workflow",
-    description: "Admins land directly into the SEMS workspace with dashboard, cumulative view, fee master, collections, and upload."
+    description: "Admins land directly into the SEMS workspace with dashboard, cumulative view, master setup, fee master, collections, and upload."
   },
   {
     title: "Modernized without changing rules",
@@ -209,7 +219,7 @@ function App() {
             </p>
 
             <div className="hero-metrics">
-              <MetricTile label="Admin tabs restored" value="05" />
+              <MetricTile label="Admin tabs restored" value="06" />
               <MetricTile label="Portals" value="02" />
               <MetricTile label="Stack" value="Spring + React" />
             </div>
@@ -297,7 +307,7 @@ function App() {
 
 function AdminWorkspace({ session, onLogout }) {
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [studentSection, setStudentSection] = useState("master");
+  const [masterSection, setMasterSection] = useState("student");
   const [collectionSection, setCollectionSection] = useState("entry");
   const [showClassDetails, setShowClassDetails] = useState(false);
   const [showVanDetails, setShowVanDetails] = useState(false);
@@ -320,8 +330,10 @@ function AdminWorkspace({ session, onLogout }) {
   });
   const [students, setStudents] = useState([]);
   const [studentChangeRequests, setStudentChangeRequests] = useState([]);
+  const [classes, setClasses] = useState([]);
   const [collections, setCollections] = useState([]);
   const [studentForm, setStudentForm] = useState(createInitialStudentForm);
+  const [classForm, setClassForm] = useState(createInitialClassForm);
   const [parentForm, setParentForm] = useState({
     studentId: "",
     parentName: "",
@@ -357,25 +369,28 @@ function AdminWorkspace({ session, onLogout }) {
       setLoading(true);
       setError("");
 
-      const [dashboardResponse, studentResponse, collectionResponse, changeRequestResponse] = await Promise.all([
+      const [dashboardResponse, classResponse, studentResponse, collectionResponse, changeRequestResponse] = await Promise.all([
         fetch(DASHBOARD_API),
+        fetch(CLASSES_API),
         fetch(STUDENTS_API),
         fetch(COLLECTIONS_API),
         fetch(STUDENT_CHANGE_REQUESTS_API)
       ]);
 
-      if (!dashboardResponse.ok || !studentResponse.ok || !collectionResponse.ok || !changeRequestResponse.ok) {
+      if (!dashboardResponse.ok || !classResponse.ok || !studentResponse.ok || !collectionResponse.ok || !changeRequestResponse.ok) {
         throw new Error("Unable to load the student management dashboard.");
       }
 
-      const [dashboardData, studentData, collectionData, changeRequestData] = await Promise.all([
+      const [dashboardData, classData, studentData, collectionData, changeRequestData] = await Promise.all([
         dashboardResponse.json(),
+        classResponse.json(),
         studentResponse.json(),
         collectionResponse.json(),
         changeRequestResponse.json()
       ]);
 
       setDashboard(dashboardData);
+      setClasses(classData);
       setStudents(studentData);
       setCollections(collectionData);
       setStudentChangeRequests(changeRequestData);
@@ -399,6 +414,45 @@ function AdminWorkspace({ session, onLogout }) {
       return accumulator;
     }, {});
   }, [dashboard.monthSummaries]);
+
+  const orderedClassNames = useMemo(() => {
+    const ordered = [];
+    const seen = new Set();
+
+    const addClassName = (value) => {
+      const normalized = normalizeClassName(value);
+      if (!normalized || seen.has(normalized)) {
+        return;
+      }
+      seen.add(normalized);
+      ordered.push(normalized);
+    };
+
+    classes.forEach((item) => addClassName(item.name));
+    defaultClassOrder.forEach(addClassName);
+    students.forEach((student) => addClassName(student.standard));
+    dashboard.classSummaries.forEach((item) => addClassName(item.standard));
+    dashboard.monthSummaries.forEach((item) => addClassName(item.standard));
+    dashboard.classCombinedStatuses?.forEach((item) => addClassName(item.standard));
+    dashboard.classCumulativeStatuses?.forEach((item) => addClassName(item.standard));
+    dashboard.vanCombinedStatuses?.forEach((item) => addClassName(item.standard));
+    dashboard.vanCumulativeStatuses?.forEach((item) => addClassName(item.standard));
+    dashboard.pendingStatuses.forEach((item) => addClassName(item.standard));
+
+    return ordered;
+  }, [
+    classes,
+    students,
+    dashboard.classSummaries,
+    dashboard.monthSummaries,
+    dashboard.classCombinedStatuses,
+    dashboard.classCumulativeStatuses,
+    dashboard.vanCombinedStatuses,
+    dashboard.vanCumulativeStatuses,
+    dashboard.pendingStatuses
+  ]);
+
+  const compareClassValues = (left, right) => compareClassNames(left, right, orderedClassNames);
 
   const pendingAccounts = dashboard.pendingStatuses.filter((item) => Number(item.totalOutstanding) > 0).length;
   const selectedStudent = useMemo(
@@ -425,21 +479,28 @@ function AdminWorkspace({ session, onLogout }) {
     () =>
       monthOptions.map((month) => [
         month,
-        ...classOrder.map((standard) => {
+        ...orderedClassNames.map((standard) => {
           const match = groupedMonthSummary[standard]?.find((row) => row.month === month);
           return match ? match.paidCount : 0;
         })
       ]),
-    [groupedMonthSummary]
+    [groupedMonthSummary, orderedClassNames]
   );
   const dashboardClassOptions = useMemo(
     () =>
-      classOrder.filter((standard) =>
+      orderedClassNames.filter((standard) =>
         students.some((student) => normalizeClassName(student.standard) === standard) ||
         dashboard.classSummaries.some((item) => normalizeClassName(item.standard) === standard)
       ),
-    [students, dashboard.classSummaries]
+    [orderedClassNames, students, dashboard.classSummaries]
   );
+  const classMasterOptions = useMemo(() => {
+    const options = classes.map((item) => item.name);
+    if (studentForm.standard && !options.includes(studentForm.standard)) {
+      options.push(studentForm.standard);
+    }
+    return options;
+  }, [classes, studentForm.standard]);
   const dashboardStudentOptions = useMemo(
     () =>
       [...dashboard.pendingStatuses]
@@ -454,16 +515,16 @@ function AdminWorkspace({ session, onLogout }) {
   const classSummaryRows = useMemo(
     () =>
       [...dashboard.classSummaries]
-        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .sort((left, right) => compareClassValues(left.standard, right.standard))
         .map((item) => [item.standard, item.studentCount, formatCurrency(item.monthlyDemand), formatCurrency(item.outstanding)]),
-    [dashboard.classSummaries]
+    [dashboard.classSummaries, orderedClassNames]
   );
   const feeStatusRows = useMemo(
     () =>
       [...dashboard.pendingStatuses]
         .filter((item) => feeStatusClassFilter === "ALL" || normalizeClassName(item.standard) === feeStatusClassFilter)
         .filter((item) => feeStatusStudentFilter === "ALL" || String(item.studentId) === feeStatusStudentFilter)
-        .sort((left, right) => compareClassNames(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
+        .sort((left, right) => compareClassValues(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
         .map((item) => [
           item.studentName,
           item.standard,
@@ -473,12 +534,12 @@ function AdminWorkspace({ session, onLogout }) {
           formatCurrency(item.totalOutstanding),
           formatCurrency(item.advanceAmount)
         ]),
-    [dashboard.pendingStatuses, feeStatusClassFilter, feeStatusStudentFilter]
+    [dashboard.pendingStatuses, feeStatusClassFilter, feeStatusStudentFilter, orderedClassNames]
   );
   const feeMasterRows = useMemo(
     () =>
       [...students]
-        .sort((left, right) => compareClassNames(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
+        .sort((left, right) => compareClassValues(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
         .map((student) => [
           student.studentCode,
           student.studentName,
@@ -491,7 +552,7 @@ function AdminWorkspace({ session, onLogout }) {
             Edit
           </button>
         ]),
-    [students]
+    [students, orderedClassNames]
   );
   const collectionRegisterRows = useMemo(
     () =>
@@ -515,7 +576,7 @@ function AdminWorkspace({ session, onLogout }) {
     [collections]
   );
   const classSummaryColumns = ["Class", "Students", "Monthly Demand", "Outstanding"];
-  const monthlyPaidColumns = ["Month", ...classOrder];
+  const monthlyPaidColumns = ["Month", ...orderedClassNames];
   const feeStatusColumns = ["Student", "Class", "Latest Fee Month", "C-Yr Pending", "P-Yr Pending", "Outstanding", "Advance"];
   const feeStatusExportTitle = useMemo(() => {
     const titleParts = ["Fee Paid Status As Of Today"];
@@ -546,7 +607,7 @@ function AdminWorkspace({ session, onLogout }) {
   const classCombinedRows = useMemo(
     () =>
       [...(dashboard.classCombinedStatuses || [])]
-        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .sort((left, right) => compareClassValues(left.standard, right.standard))
         .map((item) => [
           item.standard,
           item.quantity,
@@ -555,18 +616,18 @@ function AdminWorkspace({ session, onLogout }) {
             return [match?.paidCount ?? 0, match?.unpaidCount ?? 0];
           })
         ]),
-    [dashboard.classCombinedStatuses, dashboard.cumulativeMonths]
+    [dashboard.classCombinedStatuses, dashboard.cumulativeMonths, orderedClassNames]
   );
   const classCumulativeRows = useMemo(
     () =>
       [...(dashboard.classCumulativeStatuses || [])]
-        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .sort((left, right) => compareClassValues(left.standard, right.standard))
         .map((item) => [
           item.standard,
           item.quantity,
           ...dashboard.cumulativeMonths.map((_, index) => item.bucketCounts?.[index] ?? 0)
         ]),
-    [dashboard.classCumulativeStatuses, dashboard.cumulativeMonths]
+    [dashboard.classCumulativeStatuses, dashboard.cumulativeMonths, orderedClassNames]
   );
   const oldPendingRows = useMemo(
     () =>
@@ -588,7 +649,7 @@ function AdminWorkspace({ session, onLogout }) {
   const vanCombinedRows = useMemo(
     () =>
       [...(dashboard.vanCombinedStatuses || [])]
-        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .sort((left, right) => compareClassValues(left.standard, right.standard))
         .map((item) => [
           item.standard,
           item.quantity,
@@ -598,18 +659,18 @@ function AdminWorkspace({ session, onLogout }) {
             return [match?.paidCount ?? 0, match?.unpaidCount ?? 0];
           })
         ]),
-    [dashboard.vanCombinedStatuses, dashboard.cumulativeMonths]
+    [dashboard.vanCombinedStatuses, dashboard.cumulativeMonths, orderedClassNames]
   );
   const vanCumulativeRows = useMemo(
     () =>
       [...(dashboard.vanCumulativeStatuses || [])]
-        .sort((left, right) => compareClassNames(left.standard, right.standard))
+        .sort((left, right) => compareClassValues(left.standard, right.standard))
         .map((item) => [
           item.standard,
           item.quantity,
           ...dashboard.cumulativeMonths.map((_, index) => item.bucketCounts?.[index] ?? 0)
         ]),
-    [dashboard.vanCumulativeStatuses, dashboard.cumulativeMonths]
+    [dashboard.vanCumulativeStatuses, dashboard.cumulativeMonths, orderedClassNames]
   );
 
   const handleStudentChange = ({ target }) => {
@@ -685,8 +746,8 @@ function AdminWorkspace({ session, onLogout }) {
       setStudentForm(createInitialStudentForm());
       setEditingStudentId(null);
       setMessage(editingStudentId ? "Edit request submitted for approval." : "Student created.");
-      setActiveTab("students");
-      setStudentSection(editingStudentId ? "approvals" : "master");
+      setActiveTab("master");
+      setMasterSection(editingStudentId ? "approvals" : "student");
       await loadAll();
     } catch (saveError) {
       setError(saveError.message || "Unable to save the student record.");
@@ -715,10 +776,46 @@ function AdminWorkspace({ session, onLogout }) {
       classFee: moneyFieldValue(student.classFee),
       vanFee: moneyFieldValue(student.vanFee)
     });
-    setActiveTab("students");
-    setStudentSection("form");
+    setActiveTab("master");
+    setMasterSection("student");
     setMessage("");
     setError("");
+  };
+
+  const handleClassFormChange = ({ target }) => {
+    const value = target.type === "checkbox" ? target.checked : target.value;
+    setClassForm((current) => ({ ...current, [target.name]: value }));
+  };
+
+  const saveClass = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const response = await fetch(CLASSES_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: classForm.name,
+          displayOrder: Number(classForm.displayOrder || classes.length + 1),
+          active: classForm.active
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to save the class."));
+      }
+
+      setClassForm(createInitialClassForm());
+      setMessage("Class created.");
+      await loadAll();
+    } catch (saveError) {
+      setError(saveError.message || "Unable to save the class.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const approveStudentChange = async (requestId) => {
@@ -1266,54 +1363,41 @@ function AdminWorkspace({ session, onLogout }) {
           </section>
         ) : null}
 
-        {activeTab === "students" ? (
+        {activeTab === "master" ? (
           <section className="view-panel">
-            <Panel title="Student Fee Information" subtitle="Switch between the fee master and the add student form.">
+            <Panel title="Master" subtitle="Manage classes, student setup, parent details, and student change approvals.">
               <div className="subtab-row">
                 <button
                   type="button"
-                  className={studentSection === "master" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setStudentSection("master")}
-                >
-                  Fee Master
-                </button>
-                <button
-                  type="button"
-                  className={studentSection === "form" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setStudentSection("form")}
+                  className={masterSection === "student" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setMasterSection("student")}
                 >
                   {editingStudentId ? "Edit Student" : "Add Student"}
                 </button>
                 <button
                   type="button"
-                  className={studentSection === "parent" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setStudentSection("parent")}
+                  className={masterSection === "parent" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setMasterSection("parent")}
                 >
                   Parent Details
                 </button>
                 <button
                   type="button"
-                  className={studentSection === "approvals" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setStudentSection("approvals")}
+                  className={masterSection === "class" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setMasterSection("class")}
+                >
+                  Add Class
+                </button>
+                <button
+                  type="button"
+                  className={masterSection === "approvals" ? "subtab-button active" : "subtab-button"}
+                  onClick={() => setMasterSection("approvals")}
                 >
                   Change Approvals
                 </button>
               </div>
 
-              {studentSection === "master" ? (
-                <PaginatedDataTable
-                  columns={["Student ID", "Name", "Class", "Van", "Class Fee", "Van Fee", "Total", "Action"]}
-                  rows={feeMasterRows}
-                  emptyText="No students found."
-                  page={feeMasterPage}
-                  pageSize={feeMasterPageSize}
-                  onPageChange={setFeeMasterPage}
-                  onPageSizeChange={(size) => {
-                    setFeeMasterPageSize(size);
-                    setFeeMasterPage(1);
-                  }}
-                />
-              ) : studentSection === "form" ? (
+              {masterSection === "student" ? (
                 <form className="modern-form-grid" onSubmit={saveStudent}>
                   <Field label="Admission No">
                     <input name="admissionNo" value={studentForm.admissionNo} onChange={handleStudentChange} />
@@ -1325,7 +1409,14 @@ function AdminWorkspace({ session, onLogout }) {
                     <input name="studentName" required value={studentForm.studentName} onChange={handleStudentChange} />
                   </Field>
                   <Field label="Class">
-                    <input name="standard" required value={studentForm.standard} onChange={handleStudentChange} />
+                    <select name="standard" required value={studentForm.standard} onChange={handleStudentChange}>
+                      <option value="">Select class</option>
+                      {classMasterOptions.map((className) => (
+                        <option key={className} value={className}>
+                          {className}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="Gender">
                     <input name="gender" value={studentForm.gender} onChange={handleStudentChange} />
@@ -1372,7 +1463,7 @@ function AdminWorkspace({ session, onLogout }) {
                     ) : null}
                   </div>
                 </form>
-              ) : studentSection === "parent" ? (
+              ) : masterSection === "parent" ? (
                 <form className="modern-form-grid" onSubmit={saveParentDetails}>
                   <Field label="Student">
                     <SearchableStudentField
@@ -1403,6 +1494,34 @@ function AdminWorkspace({ session, onLogout }) {
                     </button>
                   </div>
                 </form>
+              ) : masterSection === "class" ? (
+                <div className="stack-panel">
+                  <form className="modern-form-grid" onSubmit={saveClass}>
+                    <Field label="Class Name">
+                      <input name="name" required value={classForm.name} onChange={handleClassFormChange} placeholder="Eg. VIII" />
+                    </Field>
+                    <Field label="Display Order">
+                      <input type="number" min="0" name="displayOrder" value={classForm.displayOrder} onChange={handleClassFormChange} placeholder={String(classes.length + 1)} />
+                    </Field>
+                    <Field label="Status">
+                      <label className="checkbox-card">
+                        <input type="checkbox" name="active" checked={classForm.active} onChange={handleClassFormChange} />
+                        <span>Active class</span>
+                      </label>
+                    </Field>
+                    <div className="form-actions wide">
+                      <button type="submit" className="primary-button" disabled={busy}>
+                        {busy ? "Working..." : "Save class"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <DataTable
+                    columns={["Class", "Display Order", "Status"]}
+                    rows={classes.map((item) => [item.name, item.displayOrder, item.active ? "Active" : "Inactive"])}
+                    emptyText="No classes found."
+                  />
+                </div>
               ) : (
                 <PaginatedDataTable
                   columns={["Student ID", "Name", "Operation", "Class Fee", "Van Fee", "Effective Date", "Remark", "Status", "Action"]}
@@ -1438,6 +1557,25 @@ function AdminWorkspace({ session, onLogout }) {
                   }}
                 />
               )}
+            </Panel>
+          </section>
+        ) : null}
+
+        {activeTab === "students" ? (
+          <section className="view-panel">
+            <Panel title="Student Fee Information" subtitle="Fee master overview for student fee setup and quick edits.">
+              <PaginatedDataTable
+                columns={["Student ID", "Name", "Class", "Van", "Class Fee", "Van Fee", "Total", "Action"]}
+                rows={feeMasterRows}
+                emptyText="No students found."
+                page={feeMasterPage}
+                pageSize={feeMasterPageSize}
+                onPageChange={setFeeMasterPage}
+                onPageSizeChange={(size) => {
+                  setFeeMasterPageSize(size);
+                  setFeeMasterPage(1);
+                }}
+              />
             </Panel>
           </section>
         ) : null}
@@ -2218,9 +2356,9 @@ function nullableNumber(value) {
   return value === "" ? null : Number(value);
 }
 
-function compareClassNames(left, right) {
-  const leftIndex = classOrder.indexOf(normalizeClassName(left));
-  const rightIndex = classOrder.indexOf(normalizeClassName(right));
+function compareClassNames(left, right, classNames = defaultClassOrder) {
+  const leftIndex = classNames.indexOf(normalizeClassName(left));
+  const rightIndex = classNames.indexOf(normalizeClassName(right));
 
   if (leftIndex >= 0 && rightIndex >= 0) {
     return leftIndex - rightIndex;
@@ -2382,8 +2520,9 @@ function buildCollectionPreview(form, student) {
   const vanFee = student?.usesVan ? Number(student?.vanFee || 0) : 0;
   const receiptDate = form.receiptEntryDate || new Date().toISOString().slice(0, 10);
   const referenceDate = buildReferenceDate(form.monthPaid, receiptDate);
-  const vanFineDate = toDateString(referenceDate.year, referenceDate.month, 15);
-  const classFineDate = toDateString(referenceDate.year, referenceDate.month, 25);
+  const monthEndDay = new Date(referenceDate.year, referenceDate.month, 0).getDate();
+  const vanFineDate = toDateString(referenceDate.year, referenceDate.month, monthEndDay);
+  const classFineDate = toDateString(referenceDate.year, referenceDate.month, monthEndDay);
   const vanDelayDays = computeDelay(vanFineDate, form.vanRemittedDate);
   const classDelayDays = computeDelay(classFineDate, form.classRemittedDate);
   const vanFineAmount = student?.usesVan ? computeFine(vanDelayDays, 5, 15) : 0;

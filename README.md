@@ -22,18 +22,27 @@ Current scope:
 
 ## Seeded login accounts
 
-- `ADMIN`: `admin@auroraschool.edu` / `Admin@123`
-- `PARENT`: `parent@auroraschool.edu` / `Parent@123`
+- `ADMIN`: `admin` / `admin@123`
+- `PARENT`: `parent` / `parent@123`
 
 These accounts are inserted automatically when the backend starts and the records do not already exist.
 
 ## Run with Docker
 
-Start the full stack:
+Command to start the server:
 
 ```bash
-docker compose up --build
+docker compose build --no-cache backend frontend
+docker compose up
 ```
+
+Command to stop the server:
+
+```bash
+docker compose down -v
+```
+
+If the application is running in one Windows PowerShell window, run the stop command in another PowerShell window.
 
 Endpoints:
 
