@@ -11,6 +11,11 @@ const STUDENT_CHANGE_REQUESTS_API = "/api/student-change-requests";
 const COLLECTIONS_API = "/api/collections";
 const IMPORT_API = "/api/import/workbook";
 const PARENT_DASHBOARD_API = "/api/parent/dashboard";
+const SCHOOL_RECEIPT_HEADER = {
+  name: "SEMS",
+  address: "Sadanathil Campus, Kerala",
+  contact: "Phone: +91 00000 00000 | Email: office@sems.school"
+};
 
 const roleOptions = [
   { id: "ADMIN", label: "Admin Portal", badge: "Operations Suite" },
@@ -41,6 +46,12 @@ const monthOptions = [
   "May"
 ];
 const paymentModeOptions = ["Office", "Online"];
+const paymentTenureOptions = [
+  { value: "MONTHLY", label: "Monthly" },
+  { value: "HALF_YEARLY", label: "Half-Yearly" },
+  { value: "YEARLY", label: "Yearly" },
+  { value: "CUSTOM", label: "Custom Months" }
+];
 
 const defaultClassOrder = ["Play", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VII"];
 const pageSizeOptions = [10, 20, 50, 100];
@@ -59,6 +70,7 @@ function createInitialStudentForm() {
     studentName: "",
     standard: "",
     usesVan: false,
+    vanDiscontinuedFromMonth: "",
     gender: "",
     siblingReference: "",
     boardingPoint: "",
@@ -73,25 +85,31 @@ function createInitialStudentForm() {
   };
 }
 
-function createInitialCollectionForm() {
+function createInitialCollectionForm(collectedBy = "") {
   return {
     studentId: "",
     academicYear: currentAcademicYear(),
     monthPaid: "June",
     feeMonth: "June",
+    paymentTenure: "MONTHLY",
+    coveredMonths: [],
     siblingCount: 0,
     defaulterType: "",
     paymentMode: "Office",
+    collectedBy,
     vanRemittedDate: "",
     vanRemittedAmount: "0",
+    vanDiscountAmount: "0",
     classRemittedDate: "",
     classRemittedAmount: "0",
+    classDiscountAmount: "0",
     openingBalancePreviousYear: "0",
     pendingCurrentYearPaidAmount: "0",
     pendingCurrentYearPaidDate: "",
     pendingPreviousYearPaidAmount: "0",
     pendingPreviousYearPaidDate: "",
     receiptEntryDate: "",
+    discountRemarks: "",
     remarks: "",
     reconFirstTerm: "",
     reconSecondTerm: "",
@@ -341,7 +359,7 @@ function AdminWorkspace({ session, onLogout }) {
     parentMobile: "",
     parentEmail: ""
   });
-  const [collectionForm, setCollectionForm] = useState(createInitialCollectionForm);
+  const [collectionForm, setCollectionForm] = useState(() => createInitialCollectionForm(session.displayName || session.email || ""));
   const [reconciliationForm, setReconciliationForm] = useState({
     studentId: ""
   });
@@ -363,6 +381,7 @@ function AdminWorkspace({ session, onLogout }) {
   const [changeApprovalPageSize, setChangeApprovalPageSize] = useState(10);
   const [collectionRegisterPage, setCollectionRegisterPage] = useState(1);
   const [collectionRegisterPageSize, setCollectionRegisterPageSize] = useState(10);
+  const [receiptSearch, setReceiptSearch] = useState("");
 
   const loadAll = async () => {
     try {
@@ -467,6 +486,10 @@ function AdminWorkspace({ session, onLogout }) {
     () => buildCollectionPreview(collectionForm, selectedStudent),
     [collectionForm, selectedStudent]
   );
+  const coveredMonthsPreview = useMemo(
+    () => resolveCoveredMonths(collectionForm.paymentTenure, collectionForm.feeMonth, collectionForm.coveredMonths),
+    [collectionForm.paymentTenure, collectionForm.feeMonth, collectionForm.coveredMonths]
+  );
   const selectedReconciliationCollection = useMemo(
     () => collections.find((item) => String(item.studentId) === String(reconciliationForm.studentId)) || null,
     [collections, reconciliationForm.studentId]
@@ -557,23 +580,56 @@ function AdminWorkspace({ session, onLogout }) {
   const collectionRegisterRows = useMemo(
     () =>
       [...collections]
+        .filter((item) => {
+          const query = receiptSearch.trim().toLowerCase();
+          if (!query) {
+            return true;
+          }
+          return String(item.receiptNumber || "").toLowerCase().includes(query);
+        })
         .sort(
           (left, right) =>
             String(right.receiptEntryDate || "").localeCompare(String(left.receiptEntryDate || "")) ||
             Number(right.id || 0) - Number(left.id || 0)
         )
         .map((item) => [
+          item.receiptNumber || "-",
+          item.receiptVoided ? "Voided" : item.receiptPrintCount > 0 ? `Printed ${item.receiptPrintCount} time(s)` : "Ready",
           item.receiptEntryDate || "-",
           item.academicYear || "-",
           item.studentName,
+          paymentTenureLabel(item.paymentTenure),
+          (item.coveredMonths || []).join(", "),
           item.feeMonth,
-          formatCurrency(Number(item.classTotalToBePaid || 0) - Number(item.classFineAmount || 0)),
+          formatCurrency(Number(item.classTotalToBePaid || 0) - Number(item.classFineAmount || 0) + Number(item.classDiscountAmount || 0)),
+          formatCurrency(item.classDiscountAmount),
           formatCurrency(item.classRemittedAmount),
+          formatCurrency(item.vanDiscountAmount),
           formatCurrency(item.vanRemittedAmount),
           formatCurrency(item.totalPaid),
-          formatCurrency(item.advanceBalance)
+          formatCurrency(item.advanceBalance),
+          [
+            <button
+              key={`receipt-${item.id}`}
+              type="button"
+              className="inline-link"
+              disabled={item.receiptVoided}
+              onClick={() => handleReceiptDownload(item, "DUPLICATE")}
+            >
+              Duplicate
+            </button>,
+            <button
+              key={`void-${item.id}`}
+              type="button"
+              className="inline-link"
+              disabled={item.receiptVoided}
+              onClick={() => voidReceipt(item)}
+            >
+              Void
+            </button>
+          ]
         ]),
-    [collections]
+    [collections, receiptSearch]
   );
   const classSummaryColumns = ["Class", "Students", "Monthly Demand", "Outstanding"];
   const monthlyPaidColumns = ["Month", ...orderedClassNames];
@@ -675,7 +731,11 @@ function AdminWorkspace({ session, onLogout }) {
 
   const handleStudentChange = ({ target }) => {
     const value = target.type === "checkbox" ? target.checked : target.value;
-    setStudentForm((current) => ({ ...current, [target.name]: value }));
+    setStudentForm((current) => ({
+      ...current,
+      [target.name]: value,
+      ...(target.name === "usesVan" && !value ? { vanDiscontinuedFromMonth: "" } : {})
+    }));
   };
 
   const handleParentFormChange = ({ target }) => {
@@ -700,7 +760,21 @@ function AdminWorkspace({ session, onLogout }) {
       setShowVanDetails(false);
       setShowPendingDetails(false);
     }
-    setCollectionForm((current) => ({ ...current, [target.name]: target.value }));
+    setCollectionForm((current) => ({
+      ...current,
+      [target.name]: target.value,
+      ...(target.name === "paymentTenure" && target.value !== "CUSTOM" ? { coveredMonths: [] } : {})
+    }));
+  };
+
+  const toggleCoveredMonth = (month) => {
+    setCollectionForm((current) => {
+      const existingMonths = current.coveredMonths || [];
+      const nextMonths = existingMonths.includes(month)
+        ? existingMonths.filter((item) => item !== month)
+        : [...existingMonths, month];
+      return { ...current, coveredMonths: nextMonths };
+    });
   };
 
   const handleReconciliationChange = ({ target }) => {
@@ -764,6 +838,7 @@ function AdminWorkspace({ session, onLogout }) {
       studentName: student.studentName,
       standard: student.standard,
       usesVan: student.usesVan,
+      vanDiscontinuedFromMonth: student.vanDiscontinuedFromMonth || "",
       gender: student.gender || "",
       siblingReference: student.siblingReference || "",
       boardingPoint: student.boardingPoint || "",
@@ -862,6 +937,17 @@ function AdminWorkspace({ session, onLogout }) {
       setError("Select a student from the filtered list before saving the fee collection entry.");
       return;
     }
+    if (collectionForm.paymentTenure === "CUSTOM" && coveredMonthsPreview.length === 0) {
+      setError("Select at least one covered month for custom tenure.");
+      return;
+    }
+    if (
+      (Number(collectionForm.classDiscountAmount || 0) > 0 || Number(collectionForm.vanDiscountAmount || 0) > 0) &&
+      !String(collectionForm.discountRemarks || "").trim()
+    ) {
+      setError("Please enter discount remarks whenever a class or van discount is applied.");
+      return;
+    }
     setBusy(true);
     setError("");
     setMessage("");
@@ -873,10 +959,13 @@ function AdminWorkspace({ session, onLogout }) {
         body: JSON.stringify({
           ...collectionForm,
           defaulterType: collectionPreview.defaulterType,
+          coveredMonths: coveredMonthsPreview,
           studentId: Number(collectionForm.studentId),
           siblingCount: Number(collectionForm.siblingCount || 0),
           vanRemittedAmount: Number(collectionForm.vanRemittedAmount || 0),
+          vanDiscountAmount: Number(collectionForm.vanDiscountAmount || 0),
           classRemittedAmount: Number(collectionForm.classRemittedAmount || 0),
+          classDiscountAmount: Number(collectionForm.classDiscountAmount || 0),
           openingBalancePreviousYear: Number(collectionForm.openingBalancePreviousYear || 0),
           pendingCurrentYearPaidAmount: Number(collectionForm.pendingCurrentYearPaidAmount || 0),
           pendingPreviousYearPaidAmount: Number(collectionForm.pendingPreviousYearPaidAmount || 0),
@@ -898,8 +987,9 @@ function AdminWorkspace({ session, onLogout }) {
         savedCollection,
         ...current.filter((item) => String(item.id) !== String(savedCollection.id))
       ]);
+      await handleReceiptDownload(savedCollection, "ORIGINAL");
 
-      setCollectionForm(createInitialCollectionForm());
+      setCollectionForm(createInitialCollectionForm(session.displayName || session.email || ""));
       setShowClassDetails(false);
       setShowVanDetails(false);
       setShowPendingDetails(false);
@@ -935,6 +1025,7 @@ function AdminWorkspace({ session, onLogout }) {
           studentName: selectedParentStudent.studentName,
           standard: selectedParentStudent.standard,
           usesVan: selectedParentStudent.usesVan,
+          vanDiscontinuedFromMonth: selectedParentStudent.vanDiscontinuedFromMonth || "",
           gender: selectedParentStudent.gender || "",
           siblingReference: selectedParentStudent.siblingReference || "",
           boardingPoint: selectedParentStudent.boardingPoint || "",
@@ -1099,6 +1190,151 @@ function AdminWorkspace({ session, onLogout }) {
       pdf.save(`${slugify(title)}.pdf`);
     } catch (exportError) {
       setError(exportError.message || `Unable to export ${title} to PDF.`);
+    }
+  };
+
+  const handleReceiptDownload = async (collection, copyType = "DUPLICATE") => {
+    try {
+      const response = await fetch(`${COLLECTIONS_API}/${collection.id}/receipt/print`, { method: "POST" });
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to register the receipt print action."));
+      }
+      const updatedCollection = await response.json();
+      setCollections((current) =>
+        current.map((item) => (String(item.id) === String(updatedCollection.id) ? updatedCollection : item))
+      );
+      await downloadFeeReceipt(updatedCollection, copyType);
+    } catch (receiptError) {
+      setError(receiptError.message || "Unable to generate duplicate receipt.");
+    }
+  };
+
+  const voidReceipt = async (collection) => {
+    const reason = window.prompt(`Void receipt ${collection.receiptNumber}.\nEnter reason:`)?.trim();
+    if (!reason) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`${COLLECTIONS_API}/${collection.id}/receipt/void`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason })
+      });
+      if (!response.ok) {
+        throw new Error(await readError(response, "Unable to void the receipt."));
+      }
+      const updatedCollection = await response.json();
+      setCollections((current) =>
+        current.map((item) => (String(item.id) === String(updatedCollection.id) ? updatedCollection : item))
+      );
+      setMessage(`Receipt ${updatedCollection.receiptNumber} voided.`);
+    } catch (voidError) {
+      setError(voidError.message || "Unable to void the receipt.");
+    }
+  };
+
+  const downloadFeeReceipt = async (collection, copyType = "ORIGINAL") => {
+    try {
+      const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+      const emblem = await loadEmblemAsset();
+      const coveredMonths = (collection.coveredMonths || []).join(", ") || collection.feeMonth || "-";
+      const studentLabel = `${collection.studentName || "-"} (${collection.studentCode || "-"})`;
+
+      if (emblem?.dataUrl) {
+        pdf.addImage(emblem.dataUrl, "PNG", 40, 28, 58, 58);
+      }
+
+      pdf.setFontSize(20);
+      pdf.setTextColor(16, 39, 72);
+      pdf.text(SCHOOL_RECEIPT_HEADER.name + " Fee Receipt", 120, 40);
+      pdf.setFontSize(10);
+      pdf.setTextColor(90, 109, 132);
+      pdf.text(SCHOOL_RECEIPT_HEADER.address, 120, 58);
+      pdf.text(SCHOOL_RECEIPT_HEADER.contact, 120, 74);
+      pdf.text(`Receipt No: ${collection.receiptNumber || "-"}`, 120, 90);
+      pdf.text(`${copyType} COPY`, 470, 40);
+      pdf.text(`Generated on ${new Date().toLocaleString("en-IN")}`, 360, 90);
+      pdf.setDrawColor(214, 225, 239);
+      pdf.line(40, 110, 555, 110);
+
+      autoTable(pdf, {
+        startY: 126,
+        theme: "grid",
+        styles: { fontSize: 10, cellPadding: 8, valign: "middle" },
+        columnStyles: {
+          0: { cellWidth: 160, fontStyle: "bold", fillColor: [244, 247, 251] },
+          1: { cellWidth: 355 }
+        },
+        body: [
+          ["Student", studentLabel],
+          ["Class", collection.standard || "-"],
+          ["Academic Year", collection.academicYear || "-"],
+          ["Payment Date", collection.receiptEntryDate || "-"],
+          ["Payment Mode", collection.paymentMode || "-"],
+          ["Collected By", collection.collectedBy || "-"],
+          ["Tenure", paymentTenureLabel(collection.paymentTenure)],
+          ["Covered Months", coveredMonths],
+          ["Receipt Status", collection.receiptVoided ? `VOIDED${collection.voidReason ? ` - ${collection.voidReason}` : ""}` : "ACTIVE"],
+          ["Remarks", collection.remarks || "-"]
+        ]
+      });
+
+      autoTable(pdf, {
+        startY: pdf.lastAutoTable.finalY + 18,
+        head: [[
+          "Class Fee",
+          "Class Discount",
+          "Class Fine",
+          "Class Paid",
+          "Van Fee",
+          "Van Discount",
+          "Van Fine",
+          "Van Paid"
+        ]],
+        body: [[
+          formatPlainAmount(Number(collection.classTotalToBePaid || 0) - Number(collection.classFineAmount || 0) + Number(collection.classDiscountAmount || 0)),
+          formatPlainAmount(collection.classDiscountAmount),
+          formatPlainAmount(collection.classFineAmount),
+          formatPlainAmount(collection.classRemittedAmount),
+          formatPlainAmount(Number(collection.vanTotalToBePaid || 0) - Number(collection.vanFineAmount || 0) + Number(collection.vanDiscountAmount || 0)),
+          formatPlainAmount(collection.vanDiscountAmount),
+          formatPlainAmount(collection.vanFineAmount),
+          formatPlainAmount(collection.vanRemittedAmount)
+        ]],
+        styles: { fontSize: 9, cellPadding: 7, halign: "center" },
+        headStyles: { fillColor: [24, 78, 167] },
+        alternateRowStyles: { fillColor: [245, 248, 252] }
+      });
+
+      autoTable(pdf, {
+        startY: pdf.lastAutoTable.finalY + 18,
+        theme: "grid",
+        styles: { fontSize: 10, cellPadding: 8 },
+        columnStyles: {
+          0: { cellWidth: 160, fontStyle: "bold", fillColor: [244, 247, 251] },
+          1: { cellWidth: 120, halign: "right" },
+          2: { cellWidth: 140, fontStyle: "bold", fillColor: [244, 247, 251] },
+          3: { cellWidth: 95, halign: "right" }
+        },
+        body: [
+          ["Pending C-Yr Paid", formatPlainAmount(collection.pendingCurrentYearPaidAmount), "Pending P-Yr Paid", formatPlainAmount(collection.pendingPreviousYearPaidAmount)],
+          ["Total Paid", formatPlainAmount(collection.totalPaid), "Advance / Balance", formatPlainAmount(collection.advanceBalance)],
+          ["Current Year Pending", formatPlainAmount(collection.currentYearPending), "Previous Year Pending", formatPlainAmount(collection.previousYearPending)]
+        ]
+      });
+
+      const footerY = pdf.lastAutoTable.finalY + 42;
+      pdf.setFontSize(10);
+      pdf.setTextColor(90, 109, 132);
+      pdf.text("Parent Signature", 40, footerY);
+      pdf.text("Office Signature", 430, footerY);
+      pdf.line(40, footerY - 10, 180, footerY - 10);
+      pdf.line(390, footerY - 10, 555, footerY - 10);
+
+      pdf.save(`${collection.receiptNumber || `receipt-${collection.id}`}.pdf`);
+    } catch (receiptError) {
+      throw new Error(receiptError.message || "Unable to generate fee receipt.");
     }
   };
 
@@ -1433,6 +1669,21 @@ function AdminWorkspace({ session, onLogout }) {
                       <span>Uses school van</span>
                     </label>
                   </Field>
+                  <Field label="Van Discontinued From Month">
+                    <select
+                      name="vanDiscontinuedFromMonth"
+                      value={studentForm.vanDiscontinuedFromMonth}
+                      onChange={handleStudentChange}
+                      disabled={!studentForm.usesVan}
+                    >
+                      <option value="">Till academic year end</option>
+                      {monthOptions.map((month) => (
+                        <option key={month} value={month}>
+                          {month}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <Field label="Class Fee">
                     <input type="number" min="0" step="0.01" name="classFee" value={studentForm.classFee} onChange={handleStudentChange} />
                   </Field>
@@ -1644,6 +1895,33 @@ function AdminWorkspace({ session, onLogout }) {
                       ))}
                     </select>
                   </Field>
+                  <Field label="Payment Tenure">
+                    <select name="paymentTenure" value={collectionForm.paymentTenure} onChange={handleCollectionChange}>
+                      {paymentTenureOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Covered Months" wide>
+                    {collectionForm.paymentTenure === "CUSTOM" ? (
+                      <div className="chip-grid">
+                        {monthOptions.map((month) => (
+                          <label key={month} className={coveredMonthsPreview.includes(month) ? "chip-option active" : "chip-option"}>
+                            <input
+                              type="checkbox"
+                              checked={coveredMonthsPreview.includes(month)}
+                              onChange={() => toggleCoveredMonth(month)}
+                            />
+                            <span>{month}</span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : (
+                      <input value={coveredMonthsPreview.join(", ")} readOnly />
+                    )}
+                  </Field>
                   <Field label="Total Fee">
                     <input value={selectedStudent ? formatNumber(selectedStudent.totalFee) : ""} readOnly />
                   </Field>
@@ -1655,6 +1933,9 @@ function AdminWorkspace({ session, onLogout }) {
                         </option>
                       ))}
                     </select>
+                  </Field>
+                  <Field label="Collected By">
+                    <input name="collectedBy" value={collectionForm.collectedBy} onChange={handleCollectionChange} />
                   </Field>
                   <Field label="Sibling Count">
                     <input type="number" min="0" name="siblingCount" value={collectionForm.siblingCount} onChange={handleCollectionChange} />
@@ -1703,6 +1984,16 @@ function AdminWorkspace({ session, onLogout }) {
                         onChange={handleCollectionChange}
                       />
                     </Field>
+                    <Field label="Class Discount">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="classDiscountAmount"
+                        value={collectionForm.classDiscountAmount}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
                     <Field label="Class Fine Amount">
                       <input value={collectionPreview.classFineAmount} readOnly />
                     </Field>
@@ -1738,6 +2029,16 @@ function AdminWorkspace({ session, onLogout }) {
                         step="0.01"
                         name="vanRemittedAmount"
                         value={collectionForm.vanRemittedAmount}
+                        onChange={handleCollectionChange}
+                      />
+                    </Field>
+                    <Field label="Van Discount">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        name="vanDiscountAmount"
+                        value={collectionForm.vanDiscountAmount}
                         onChange={handleCollectionChange}
                       />
                     </Field>
@@ -1828,6 +2129,15 @@ function AdminWorkspace({ session, onLogout }) {
                       <input value={collectionPreview.advanceBalance} readOnly />
                     </Field>
                   </ExpandableDetailCard>
+                  <Field label="Discount Remarks" wide>
+                    <textarea
+                      name="discountRemarks"
+                      rows="2"
+                      value={collectionForm.discountRemarks}
+                      onChange={handleCollectionChange}
+                      placeholder="Reason for discount approval"
+                    />
+                  </Field>
                   <Field label="Remarks" wide>
                     <textarea name="remarks" rows="3" value={collectionForm.remarks} onChange={handleCollectionChange} />
                   </Field>
@@ -1839,7 +2149,7 @@ function AdminWorkspace({ session, onLogout }) {
                 </form>
               ) : collectionSection === "register" ? (
                 <PaginatedDataTable
-                  columns={["Date", "Academic Year", "Student", "Month", "Class Fee", "Class Fee Paid", "Van Fee Paid", "Total Paid", "Advance / Balance"]}
+                  columns={["Receipt No", "Status", "Date", "Academic Year", "Student", "Tenure", "Covered Months", "Month", "Class Fee", "Class Discount", "Class Fee Paid", "Van Discount", "Van Fee Paid", "Total Paid", "Advance / Balance", "Actions"]}
                   rows={collectionRegisterRows}
                   emptyText="No collection entries found."
                   page={collectionRegisterPage}
@@ -1849,6 +2159,20 @@ function AdminWorkspace({ session, onLogout }) {
                     setCollectionRegisterPageSize(size);
                     setCollectionRegisterPage(1);
                   }}
+                  extraControls={
+                    <label className="table-search-control">
+                      <span>Receipt No</span>
+                      <input
+                        type="search"
+                        value={receiptSearch}
+                        onChange={(event) => {
+                          setReceiptSearch(event.target.value);
+                          setCollectionRegisterPage(1);
+                        }}
+                        placeholder="Search receipt number"
+                      />
+                    </label>
+                  }
                 />
               ) : (
                 <div className="modern-form-grid">
@@ -2185,7 +2509,7 @@ function DataTable({ columns, rows, emptyText, compact = false }) {
   );
 }
 
-function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageChange, onPageSizeChange, compact = false }) {
+function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageChange, onPageSizeChange, compact = false, extraControls = null }) {
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
@@ -2194,6 +2518,7 @@ function PaginatedDataTable({ columns, rows, emptyText, page, pageSize, onPageCh
   return (
     <div className="paginated-table">
       <div className="table-toolbar">
+        <div className="table-toolbar-start">{extraControls}</div>
         <label className="page-size-control">
           <span>Rows per page</span>
           <select value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))}>
@@ -2258,6 +2583,10 @@ function InfoCard({ title, text }) {
 function formatCurrency(value) {
   const amount = Number(value || 0);
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount);
+}
+
+function formatPlainAmount(value) {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(Number(value || 0));
 }
 
 function todayString() {
@@ -2516,24 +2845,37 @@ function clearWorksheetArea(worksheet, startRow, startCol, endRow, endCol) {
 }
 
 function buildCollectionPreview(form, student) {
-  const classFee = Number(student?.classFee || 0);
-  const vanFee = student?.usesVan ? Number(student?.vanFee || 0) : 0;
+  const coveredMonths = resolveCoveredMonths(form.paymentTenure, form.feeMonth, form.coveredMonths);
+  const effectiveCoveredMonths = coveredMonths.length ? coveredMonths : [normalizeMonthName(form.feeMonth) || "June"];
+  const applicableVanMonths = effectiveCoveredMonths.filter((month) => isVanApplicableForMonth(student, month));
+  const classFee = Number(student?.classFee || 0) * effectiveCoveredMonths.length;
+  const vanFee = Number(student?.vanFee || 0) * applicableVanMonths.length;
   const receiptDate = form.receiptEntryDate || new Date().toISOString().slice(0, 10);
-  const referenceDate = buildReferenceDate(form.monthPaid, receiptDate);
+  const referenceDate = buildReferenceDate(effectiveCoveredMonths[0], receiptDate);
   const monthEndDay = new Date(referenceDate.year, referenceDate.month, 0).getDate();
   const vanFineDate = toDateString(referenceDate.year, referenceDate.month, monthEndDay);
   const classFineDate = toDateString(referenceDate.year, referenceDate.month, monthEndDay);
-  const vanDelayDays = computeDelay(vanFineDate, form.vanRemittedDate);
-  const classDelayDays = computeDelay(classFineDate, form.classRemittedDate);
-  const vanFineAmount = student?.usesVan ? computeFine(vanDelayDays, 5, 15) : 0;
-  const classFineAmount = computeFine(classDelayDays, 1, 5);
+  const vanDelayDays = computeMaxDelayForMonths(applicableVanMonths, form.vanRemittedDate, receiptDate);
+  const classDelayDays = computeMaxDelayForMonths(effectiveCoveredMonths, form.classRemittedDate, receiptDate);
+  const vanFineAmount = applicableVanMonths.reduce(
+    (total, month) => total + computeFine(computeDelayForMonth(month, form.vanRemittedDate, receiptDate), 5, 15),
+    0
+  );
+  const classFineAmount = effectiveCoveredMonths.reduce(
+    (total, month) => total + computeFine(computeDelayForMonth(month, form.classRemittedDate, receiptDate), 1, 5),
+    0
+  );
   const vanRemittedAmount = Number(form.vanRemittedAmount || 0);
   const classRemittedAmount = Number(form.classRemittedAmount || 0);
+  const rawVanDiscountAmount = Number(form.vanDiscountAmount || 0);
+  const rawClassDiscountAmount = Number(form.classDiscountAmount || 0);
   const openingBalancePreviousYear = Number(form.openingBalancePreviousYear || 0);
   const pendingCurrentYearPaidAmount = Number(form.pendingCurrentYearPaidAmount || 0);
   const pendingPreviousYearPaidAmount = Number(form.pendingPreviousYearPaidAmount || 0);
-  const vanTotalToBePaid = vanFee + vanFineAmount;
-  const classTotalToBePaid = classFee + classFineAmount;
+  const vanDiscountAmount = Math.min(rawVanDiscountAmount, vanFee + vanFineAmount);
+  const classDiscountAmount = Math.min(rawClassDiscountAmount, classFee + classFineAmount);
+  const vanTotalToBePaid = vanFee + vanFineAmount - vanDiscountAmount;
+  const classTotalToBePaid = classFee + classFineAmount - classDiscountAmount;
   const vanBalanceToBePaid = vanTotalToBePaid - vanRemittedAmount;
   const classBalanceToBePaid = classTotalToBePaid - classRemittedAmount;
   const currentYearCumulativePending = vanBalanceToBePaid + classBalanceToBePaid;
@@ -2543,20 +2885,23 @@ function buildCollectionPreview(form, student) {
   const previousYearPending = openingBalancePreviousYear - pendingPreviousYearPaidAmount;
   const advanceBalance = totalPending - (pendingCurrentYearPaidAmount + pendingPreviousYearPaidAmount);
   const hasPendingForMonth = currentYearCumulativePending > 0;
-  const isVanLate = Boolean(student?.usesVan) && Boolean(form.vanRemittedDate) && vanDelayDays > 0;
+  const isVanLate = applicableVanMonths.length > 0 && Boolean(form.vanRemittedDate) && vanDelayDays > 0;
   const isClassLate = Boolean(form.classRemittedDate) && classDelayDays > 0;
   const defaulterType = hasPendingForMonth ? "red" : isVanLate || isClassLate ? "amber" : "green";
 
   return {
     defaulterType,
+    coveredMonths: effectiveCoveredMonths,
     vanFineDate,
     vanDelayDays,
     vanFineAmount: formatNumber(vanFineAmount),
+    vanDiscountAmount: formatNumber(vanDiscountAmount),
     vanTotalToBePaid: formatNumber(vanTotalToBePaid),
     vanBalanceToBePaid: formatNumber(vanBalanceToBePaid),
     classFineDate,
     classDelayDays,
     classFineAmount: formatNumber(classFineAmount),
+    classDiscountAmount: formatNumber(classDiscountAmount),
     classTotalToBePaid: formatNumber(classTotalToBePaid),
     classBalanceToBePaid: formatNumber(classBalanceToBePaid),
     currentYearCumulativePending: formatNumber(currentYearCumulativePending),
@@ -2600,6 +2945,58 @@ function computeFine(delayDays, lowThreshold, highThreshold) {
     return 50;
   }
   return 0;
+}
+
+function resolveCoveredMonths(paymentTenure, feeMonth, selectedMonths = []) {
+  const normalizedFeeMonth = normalizeMonthName(feeMonth) || "June";
+  switch (paymentTenure) {
+    case "HALF_YEARLY":
+      return sequenceMonthsFrom(normalizedFeeMonth, 6);
+    case "YEARLY":
+      return sequenceMonthsFrom(normalizedFeeMonth, 12);
+    case "CUSTOM":
+      return [...selectedMonths]
+        .map((month) => normalizeMonthName(month))
+        .filter(Boolean)
+        .sort(compareMonthNames);
+    default:
+      return [normalizedFeeMonth];
+  }
+}
+
+function sequenceMonthsFrom(startMonth, count) {
+  const startIndex = monthOptions.indexOf(normalizeMonthName(startMonth));
+  if (startIndex < 0 || count <= 0) {
+    return [];
+  }
+  return Array.from({ length: count }, (_, index) => monthOptions[(startIndex + index) % monthOptions.length]);
+}
+
+function isVanApplicableForMonth(student, month) {
+  if (!student?.usesVan) {
+    return false;
+  }
+  if (!student?.vanDiscontinuedFromMonth) {
+    return true;
+  }
+  return academicMonthIndex(month) < academicMonthIndex(student.vanDiscontinuedFromMonth);
+}
+
+function computeDelayForMonth(month, paidDate, receiptDate) {
+  if (!paidDate) {
+    return 0;
+  }
+  const referenceDate = buildReferenceDate(month, receiptDate);
+  const monthEndDay = new Date(referenceDate.year, referenceDate.month, 0).getDate();
+  return computeDelay(toDateString(referenceDate.year, referenceDate.month, monthEndDay), paidDate);
+}
+
+function computeMaxDelayForMonths(months, paidDate, receiptDate) {
+  return months.reduce((maxDelay, month) => Math.max(maxDelay, computeDelayForMonth(month, paidDate, receiptDate)), 0);
+}
+
+function paymentTenureLabel(value) {
+  return paymentTenureOptions.find((option) => option.value === value)?.label || "Monthly";
 }
 
 async function readError(response, fallback) {

@@ -136,9 +136,11 @@ public class DashboardService {
             if (!paid) {
                 continue;
             }
-            paidByClassMonth
-                    .computeIfAbsent(collection.getStudent().getStandard(), ignored -> new LinkedHashMap<>())
-                    .merge(MonthName.normalize(collection.getMonthPaid()), 1L, Long::sum);
+            for (String coveredMonth : coveredMonths(collection)) {
+                paidByClassMonth
+                        .computeIfAbsent(collection.getStudent().getStandard(), ignored -> new LinkedHashMap<>())
+                        .merge(coveredMonth, 1L, Long::sum);
+            }
         }
 
         List<DashboardResponse.MonthCollectionSummary> items = new ArrayList<>();
@@ -218,10 +220,13 @@ public class DashboardService {
             String month,
             boolean vanOnly
     ) {
-        long paidCount = students.stream()
+        List<Student> eligibleStudents = vanOnly
+                ? students.stream().filter(student -> isVanApplicable(student, month)).toList()
+                : students;
+        long paidCount = eligibleStudents.stream()
                 .filter(student -> isMonthPaid(student, latestByStudentAndMonth, month, vanOnly))
                 .count();
-        return new DashboardResponse.MonthStatus(month, paidCount, Math.max(0, students.size() - paidCount));
+        return new DashboardResponse.MonthStatus(month, paidCount, Math.max(0, eligibleStudents.size() - paidCount));
     }
 
     private List<DashboardResponse.CumulativeBucketSummary> buildClassCumulativeStatuses(
@@ -301,10 +306,11 @@ public class DashboardService {
                 .getOrDefault(String.valueOf(student.getId()), Map.of())
                 .get(month);
         if (collection == null) {
-            return false;
+            return vanOnly ? !isVanApplicable(student, month) : false;
         }
         if (vanOnly) {
-            return collection.isUsesVan() && positive(collection.getVanBalanceToBePaid()).compareTo(BigDecimal.ZERO) <= 0;
+            return isVanApplicable(student, month)
+                    && positive(collection.getVanBalanceToBePaid()).compareTo(BigDecimal.ZERO) <= 0;
         }
         return positive(collection.getClassBalanceToBePaid()).compareTo(BigDecimal.ZERO) <= 0;
     }
@@ -313,9 +319,10 @@ public class DashboardService {
         Map<String, Map<String, FeeCollection>> result = new LinkedHashMap<>();
         for (FeeCollection collection : collections) {
             String studentId = String.valueOf(collection.getStudent().getId());
-            String month = MonthName.normalize(collection.getFeeMonth());
-            result.computeIfAbsent(studentId, ignored -> new LinkedHashMap<>())
-                    .merge(month, collection, this::latestCollection);
+            result.computeIfAbsent(studentId, ignored -> new LinkedHashMap<>());
+            for (String month : coveredMonths(collection)) {
+                result.get(studentId).merge(month, collection, this::latestCollection);
+            }
         }
         return result;
     }
@@ -404,6 +411,27 @@ public class DashboardService {
     private String formatWeekLabel(LocalDate date) {
         int weekOfMonth = ((date.getDayOfMonth() - 1) / 7) + 1;
         return MonthName.normalize(date.getMonth().name()) + " Wk-" + weekOfMonth;
+    }
+
+    private List<String> coveredMonths(FeeCollection collection) {
+        if (collection.getCoveredMonths() == null || collection.getCoveredMonths().isBlank()) {
+            return List.of(MonthName.normalize(collection.getFeeMonth()));
+        }
+        return List.of(collection.getCoveredMonths().split(",")).stream()
+                .map(String::trim)
+                .map(MonthName::normalize)
+                .filter(value -> !value.isBlank())
+                .toList();
+    }
+
+    private boolean isVanApplicable(Student student, String month) {
+        if (!student.isUsesVan()) {
+            return false;
+        }
+        if (student.getVanDiscontinuedFromMonth() == null || student.getVanDiscontinuedFromMonth().isBlank()) {
+            return true;
+        }
+        return MonthName.academicOrder(month) < MonthName.academicOrder(student.getVanDiscontinuedFromMonth());
     }
 
     private Map<String, List<Student>> orderedClassMap(List<String> orderedClasses, Map<String, List<Student>> source) {

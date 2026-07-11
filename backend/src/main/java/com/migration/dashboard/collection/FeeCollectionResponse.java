@@ -2,9 +2,12 @@ package com.migration.dashboard.collection;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 
 public record FeeCollectionResponse(
         Long id,
+        String receiptNumber,
         Long studentId,
         String studentCode,
         String studentName,
@@ -12,16 +15,20 @@ public record FeeCollectionResponse(
         String academicYear,
         String monthPaid,
         String feeMonth,
+        String paymentTenure,
+        List<String> coveredMonths,
         Integer siblingCount,
         String defaulterType,
         boolean usesVan,
         String paymentMode,
+        String collectedBy,
         LocalDate vanFineDate,
         LocalDate vanRemittedDate,
         Integer vanDelayDays,
         BigDecimal vanFineAmount,
         BigDecimal vanTotalToBePaid,
         BigDecimal vanRemittedAmount,
+        BigDecimal vanDiscountAmount,
         BigDecimal vanBalanceToBePaid,
         LocalDate classFineDate,
         LocalDate classRemittedDate,
@@ -29,6 +36,7 @@ public record FeeCollectionResponse(
         BigDecimal classFineAmount,
         BigDecimal classTotalToBePaid,
         BigDecimal classRemittedAmount,
+        BigDecimal classDiscountAmount,
         BigDecimal classBalanceToBePaid,
         BigDecimal currentYearCumulativePending,
         BigDecimal openingBalancePreviousYear,
@@ -43,7 +51,13 @@ public record FeeCollectionResponse(
         BigDecimal currentYearPending,
         BigDecimal previousYearPending,
         BigDecimal advanceBalance,
+        String discountRemarks,
         String remarks,
+        Integer receiptPrintCount,
+        LocalDateTime lastReceiptPrintedAt,
+        boolean receiptVoided,
+        String voidReason,
+        LocalDateTime receiptVoidedAt,
         BigDecimal reconFirstTerm,
         BigDecimal reconSecondTerm,
         BigDecimal reconThirdTerm,
@@ -52,6 +66,7 @@ public record FeeCollectionResponse(
     public static FeeCollectionResponse from(FeeCollection collection) {
         return new FeeCollectionResponse(
                 collection.getId(),
+                collection.getReceiptNumber(),
                 collection.getStudent().getId(),
                 collection.getStudent().getStudentCode(),
                 collection.getStudent().getStudentName(),
@@ -59,16 +74,20 @@ public record FeeCollectionResponse(
                 collection.getAcademicYear(),
                 collection.getMonthPaid(),
                 collection.getFeeMonth(),
+                collection.getPaymentTenure(),
+                parseCoveredMonths(collection.getCoveredMonths()),
                 collection.getSiblingCount(),
                 collection.getDefaulterType(),
                 collection.isUsesVan(),
                 collection.getPaymentMode(),
+                collection.getCollectedBy(),
                 collection.getVanFineDate(),
                 collection.getVanRemittedDate(),
                 collection.getVanDelayDays(),
                 collection.getVanFineAmount(),
                 collection.getVanTotalToBePaid(),
                 collection.getVanRemittedAmount(),
+                collection.getVanDiscountAmount(),
                 collection.getVanBalanceToBePaid(),
                 collection.getClassFineDate(),
                 collection.getClassRemittedDate(),
@@ -76,6 +95,7 @@ public record FeeCollectionResponse(
                 collection.getClassFineAmount(),
                 collection.getClassTotalToBePaid(),
                 collection.getClassRemittedAmount(),
+                collection.getClassDiscountAmount(),
                 collection.getClassBalanceToBePaid(),
                 collection.getCurrentYearCumulativePending(),
                 collection.getOpeningBalancePreviousYear(),
@@ -90,11 +110,27 @@ public record FeeCollectionResponse(
                 collection.getCurrentYearPending(),
                 collection.getPreviousYearPending(),
                 collection.getAdvanceBalance(),
+                collection.getDiscountRemarks(),
                 collection.getRemarks(),
+                collection.getReceiptPrintCount(),
+                collection.getLastReceiptPrintedAt(),
+                collection.isReceiptVoided(),
+                collection.getVoidReason(),
+                collection.getReceiptVoidedAt(),
                 collection.getReconFirstTerm(),
                 collection.getReconSecondTerm(),
                 collection.getReconThirdTerm(),
                 collection.getReconApril()
         );
+    }
+
+    private static List<String> parseCoveredMonths(String rawCoveredMonths) {
+        if (rawCoveredMonths == null || rawCoveredMonths.isBlank()) {
+            return List.of();
+        }
+        return List.of(rawCoveredMonths.split(",")).stream()
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .toList();
     }
 }

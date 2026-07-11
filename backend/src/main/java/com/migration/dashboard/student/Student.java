@@ -35,6 +35,8 @@ public class Student {
     @Column(nullable = false)
     private boolean usesVan;
 
+    private String vanDiscontinuedFromMonth;
+
     private String gender;
 
     private String siblingReference;
@@ -123,6 +125,14 @@ public class Student {
 
     public void setUsesVan(boolean usesVan) {
         this.usesVan = usesVan;
+    }
+
+    public String getVanDiscontinuedFromMonth() {
+        return vanDiscontinuedFromMonth;
+    }
+
+    public void setVanDiscontinuedFromMonth(String vanDiscontinuedFromMonth) {
+        this.vanDiscontinuedFromMonth = vanDiscontinuedFromMonth;
     }
 
     public String getGender() {

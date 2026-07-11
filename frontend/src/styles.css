@@ -629,6 +629,34 @@ button {
   width: auto;
 }
 
+.chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.chip-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(156, 231, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.chip-option input {
+  width: auto;
+}
+
+.chip-option.active {
+  border-color: rgba(126, 215, 255, 0.58);
+  background: rgba(126, 215, 255, 0.14);
+}
+
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -649,6 +677,13 @@ button {
   gap: 12px;
 }
 
+.table-toolbar-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
 .page-size-control {
   display: flex;
   align-items: center;
@@ -657,6 +692,22 @@ button {
 }
 
 .page-size-control select {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: #f7fbff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.table-search-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(231, 239, 248, 0.82);
+}
+
+.table-search-control input {
+  min-width: 220px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
   padding: 10px 12px;

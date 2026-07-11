@@ -14,6 +14,7 @@ public record StudentChangeRequestCreateRequest(
         @NotBlank String studentName,
         @NotBlank String standard,
         @NotNull Boolean usesVan,
+        String vanDiscontinuedFromMonth,
         String gender,
         String siblingReference,
         String boardingPoint,

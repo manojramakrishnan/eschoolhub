@@ -1,5 +1,6 @@
 package com.migration.dashboard.student;
 
+import com.migration.dashboard.shared.MonthName;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -81,6 +82,7 @@ public class StudentChangeRequestService {
         entity.setStudentName(student.getStudentName());
         entity.setStandard(student.getStandard());
         entity.setUsesVan(student.isUsesVan());
+        entity.setVanDiscontinuedFromMonth(student.getVanDiscontinuedFromMonth());
         entity.setGender(student.getGender());
         entity.setSiblingReference(student.getSiblingReference());
         entity.setBoardingPoint(student.getBoardingPoint());
@@ -107,6 +109,7 @@ public class StudentChangeRequestService {
         entity.setStudentName(request.studentName().trim());
         entity.setStandard(request.standard().trim());
         entity.setUsesVan(request.usesVan());
+        entity.setVanDiscontinuedFromMonth(request.usesVan() ? normalizeMonthOrNull(request.vanDiscontinuedFromMonth()) : null);
         entity.setGender(blankToNull(request.gender()));
         entity.setSiblingReference(blankToNull(request.siblingReference()));
         entity.setBoardingPoint(blankToNull(request.boardingPoint()));
@@ -127,6 +130,7 @@ public class StudentChangeRequestService {
         student.setStudentName(entity.getStudentName());
         student.setStandard(entity.getStandard());
         student.setUsesVan(entity.isUsesVan());
+        student.setVanDiscontinuedFromMonth(entity.getVanDiscontinuedFromMonth());
         student.setGender(entity.getGender());
         student.setSiblingReference(entity.getSiblingReference());
         student.setBoardingPoint(entity.getBoardingPoint());
@@ -143,5 +147,12 @@ public class StudentChangeRequestService {
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String normalizeMonthOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return MonthName.normalize(value);
     }
 }

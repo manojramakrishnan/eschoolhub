@@ -1,6 +1,7 @@
 package com.migration.dashboard.student;
 
 import com.migration.dashboard.schoolclass.ClassMasterService;
+import com.migration.dashboard.shared.MonthName;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -78,6 +79,7 @@ public class StudentService {
         target.setStudentName(student.getStudentName());
         target.setStandard(student.getStandard());
         target.setUsesVan(student.isUsesVan());
+        target.setVanDiscontinuedFromMonth(normalizeMonthOrNull(student.getVanDiscontinuedFromMonth()));
         target.setGender(student.getGender());
         target.setSiblingReference(student.getSiblingReference());
         target.setBoardingPoint(student.getBoardingPoint());
@@ -97,6 +99,7 @@ public class StudentService {
         student.setStudentName(request.studentName().trim());
         student.setStandard(request.standard().trim());
         student.setUsesVan(request.usesVan());
+        student.setVanDiscontinuedFromMonth(request.usesVan() ? normalizeMonthOrNull(request.vanDiscontinuedFromMonth()) : null);
         student.setGender(blankToNull(request.gender()));
         student.setSiblingReference(blankToNull(request.siblingReference()));
         student.setBoardingPoint(blankToNull(request.boardingPoint()));
@@ -118,6 +121,13 @@ public class StudentService {
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String normalizeMonthOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return MonthName.normalize(value);
     }
 
     private int compareClassNames(String left, String right, List<String> orderedClasses) {
