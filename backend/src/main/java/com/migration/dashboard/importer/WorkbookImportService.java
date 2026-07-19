@@ -19,14 +19,21 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class WorkbookImportService {
+
+    private static final DateTimeFormatter RECEIPT_NUMBER_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     private final StudentService studentService;
     private final FeeCollectionService feeCollectionService;
@@ -94,6 +101,7 @@ public class WorkbookImportService {
 
     private List<FeeCollection> importCollections(Sheet sheet, Map<String, Student> studentsByCode, List<String> warnings) {
         List<FeeCollection> collections = new ArrayList<>();
+        Set<String> usedReceiptNumbers = new HashSet<>();
 
         for (int rowIndex = 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
             Row row = sheet.getRow(rowIndex);
@@ -113,6 +121,7 @@ public class WorkbookImportService {
             }
 
             FeeCollection collection = new FeeCollection();
+            collection.setReceiptNumber(resolveReceiptNumber(row.getCell(0), usedReceiptNumbers, rowIndex, warnings));
             collection.setStudent(student);
             collection.setAcademicYear(stringValue(row.getCell(1)));
             collection.setMonthPaid(MonthName.normalize(stringValue(row.getCell(2))));
@@ -158,6 +167,29 @@ public class WorkbookImportService {
         }
 
         return collections;
+    }
+
+    private String resolveReceiptNumber(Cell cell, Set<String> usedReceiptNumbers, int rowIndex, List<String> warnings) {
+        String fromSheet = blankToNull(stringValue(cell));
+
+        if (fromSheet != null) {
+            if (usedReceiptNumbers.add(fromSheet)) {
+                return fromSheet;
+            }
+            warnings.add("Row " + (rowIndex + 1) + ": receipt number '" + fromSheet
+                    + "' is duplicated in the workbook; generated a new one instead.");
+        }
+
+        String generated;
+        do {
+            generated = generateReceiptNumber();
+        } while (!usedReceiptNumbers.add(generated));
+        return generated;
+    }
+
+    private String generateReceiptNumber() {
+        return "SEMS-IMPORT-" + LocalDateTime.now().format(RECEIPT_NUMBER_FORMAT)
+                + "-" + ThreadLocalRandom.current().nextInt(1000, 9999);
     }
 
     private String stringValue(Cell cell) {
