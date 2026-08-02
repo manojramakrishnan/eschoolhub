@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ExcelJS from "exceljs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -482,6 +482,17 @@ function AdminWorkspace({ session, onLogout }) {
     () => students.find((student) => String(student.id) === String(parentForm.studentId)) || null,
     [students, parentForm.studentId]
   );
+  const previousCollectionStudentIdRef = useRef(null);
+  useEffect(() => {
+    if (!collectionForm.studentId) {
+      previousCollectionStudentIdRef.current = null;
+      return;
+    }
+    if (collectionForm.studentId !== previousCollectionStudentIdRef.current) {
+      previousCollectionStudentIdRef.current = collectionForm.studentId;
+      setCollectionForm((current) => ({ ...current, siblingCount: selectedStudent ? selectedStudent.siblingCount || 0 : 0 }));
+    }
+  }, [collectionForm.studentId, selectedStudent]);
   const collectionPreview = useMemo(
     () => buildCollectionPreview(collectionForm, selectedStudent),
     [collectionForm, selectedStudent]
@@ -524,6 +535,18 @@ function AdminWorkspace({ session, onLogout }) {
     }
     return options;
   }, [classes, studentForm.standard]);
+  const familyReferenceOptions = useMemo(() => {
+    const seen = new Set();
+    const options = [];
+    students.forEach((student) => {
+      const value = (student.siblingReference || "").trim();
+      if (value && !seen.has(value.toLowerCase())) {
+        seen.add(value.toLowerCase());
+        options.push(value);
+      }
+    });
+    return options.sort((left, right) => left.localeCompare(right));
+  }, [students]);
   const dashboardStudentOptions = useMemo(
     () =>
       [...dashboard.pendingStatuses]
@@ -568,6 +591,9 @@ function AdminWorkspace({ session, onLogout }) {
           student.studentName,
           student.standard,
           student.usesVan ? "Yes" : "No",
+          student.siblingReference
+            ? `${student.siblingReference} (${student.siblingCount || 0} sibling${student.siblingCount === 1 ? "" : "s"})`
+            : "-",
           formatCurrency(student.classFee),
           formatCurrency(student.vanFee),
           formatCurrency(student.totalFee),
@@ -1398,7 +1424,7 @@ function AdminWorkspace({ session, onLogout }) {
 
               <Panel
                 title="Class-wise Dashboard"
-                subtitle="Total students, monthly fee demand, and latest outstanding balance by class as of today."
+                subtitle="Total students, monthly fee demand, and outstanding balance by class based on each student's latest recorded receipt."
                 actions={
                   <PanelActions
                     onExcel={() => exportTableToExcel("Class-wise Dashboard", classSummaryColumns, classSummaryRows)}
@@ -1657,8 +1683,30 @@ function AdminWorkspace({ session, onLogout }) {
                   <Field label="Gender">
                     <input name="gender" value={studentForm.gender} onChange={handleStudentChange} />
                   </Field>
-                  <Field label="Sibling Reference">
-                    <input name="siblingReference" value={studentForm.siblingReference} onChange={handleStudentChange} />
+                  <Field label="Sibling Reference / Family Group">
+                    <input
+                      name="siblingReference"
+                      list="family-reference-options"
+                      value={studentForm.siblingReference}
+                      onChange={handleStudentChange}
+                      placeholder="Type or pick an existing family name"
+                    />
+                    <datalist id="family-reference-options">
+                      {familyReferenceOptions.map((option) => (
+                        <option key={option} value={option} />
+                      ))}
+                    </datalist>
+                    {editingStudentId && studentForm.siblingReference ? (
+                      <span className="field-hint">
+                        {(() => {
+                          const match = students.find((student) => student.id === editingStudentId);
+                          const count = match ? match.siblingCount : 0;
+                          return count > 0
+                            ? `${count} other student${count === 1 ? "" : "s"} share this family group.`
+                            : "No other student currently shares this family group.";
+                        })()}
+                      </span>
+                    ) : null}
                   </Field>
                   <Field label="Boarding Point">
                     <input name="boardingPoint" value={studentForm.boardingPoint} onChange={handleStudentChange} />
@@ -1816,7 +1864,7 @@ function AdminWorkspace({ session, onLogout }) {
           <section className="view-panel">
             <Panel title="Student Fee Information" subtitle="Fee master overview for student fee setup and quick edits.">
               <PaginatedDataTable
-                columns={["Student ID", "Name", "Class", "Van", "Class Fee", "Van Fee", "Total", "Action"]}
+                columns={["Student ID", "Name", "Class", "Van", "Sibling Reference", "Class Fee", "Van Fee", "Total", "Action"]}
                 rows={feeMasterRows}
                 emptyText="No students found."
                 page={feeMasterPage}
@@ -1937,7 +1985,10 @@ function AdminWorkspace({ session, onLogout }) {
                   <Field label="Collected By">
                     <input name="collectedBy" value={collectionForm.collectedBy} onChange={handleCollectionChange} />
                   </Field>
-                  <Field label="Sibling Count">
+                  <Field label="Sibling Reference (on student record)">
+                    <input value={selectedStudent ? selectedStudent.siblingReference || "None on file" : ""} readOnly />
+                  </Field>
+                  <Field label="Sibling Count (auto-filled, override if needed)">
                     <input type="number" min="0" name="siblingCount" value={collectionForm.siblingCount} onChange={handleCollectionChange} />
                   </Field>
                   <Field label="Defaulter Type">

@@ -22,9 +22,14 @@ public record StudentResponse(
         LocalDate lastChangeEffectiveDate,
         BigDecimal classFee,
         BigDecimal vanFee,
-        BigDecimal totalFee
+        BigDecimal totalFee,
+        int siblingCount
 ) {
     public static StudentResponse from(Student student) {
+        return from(student, 0);
+    }
+
+    public static StudentResponse from(Student student, int siblingCount) {
         return new StudentResponse(
                 student.getId(),
                 student.getAdmissionNo(),
@@ -44,7 +49,8 @@ public record StudentResponse(
                 student.getLastChangeEffectiveDate(),
                 student.getClassFee(),
                 student.getVanFee(),
-                student.getTotalFee()
+                student.getTotalFee(),
+                siblingCount
         );
     }
 }

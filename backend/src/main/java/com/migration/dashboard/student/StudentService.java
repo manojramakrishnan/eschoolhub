@@ -30,7 +30,14 @@ public class StudentService {
 
     public List<StudentResponse> getStudents() {
         List<String> orderedClasses = classMasterService.getOrderedActiveClassNames();
-        return studentRepository.findAll().stream()
+        List<Student> allStudents = studentRepository.findAll();
+        java.util.Map<String, Long> familyGroupSizes = allStudents.stream()
+                .filter(student -> student.getSiblingReference() != null && !student.getSiblingReference().isBlank())
+                .collect(java.util.stream.Collectors.groupingBy(
+                        student -> student.getSiblingReference().trim().toLowerCase(),
+                        java.util.stream.Collectors.counting()
+                ));
+        return allStudents.stream()
                 .sorted((left, right) -> {
                     int classComparison = compareClassNames(left.getStandard(), right.getStandard(), orderedClasses);
                     if (classComparison != 0) {
@@ -38,8 +45,24 @@ public class StudentService {
                     }
                     return String.valueOf(left.getStudentName()).compareToIgnoreCase(String.valueOf(right.getStudentName()));
                 })
-                .map(StudentResponse::from)
+                .map(student -> StudentResponse.from(student, siblingCountFor(student, familyGroupSizes)))
                 .toList();
+    }
+
+    private int siblingCountFor(Student student, java.util.Map<String, Long> familyGroupSizes) {
+        if (student.getSiblingReference() == null || student.getSiblingReference().isBlank()) {
+            return 0;
+        }
+        long groupSize = familyGroupSizes.getOrDefault(student.getSiblingReference().trim().toLowerCase(), 1L);
+        return (int) Math.max(0, groupSize - 1);
+    }
+
+    private int siblingCountFor(Student student) {
+        if (student.getSiblingReference() == null || student.getSiblingReference().isBlank()) {
+            return 0;
+        }
+        long groupSize = studentRepository.findBySiblingReferenceIgnoreCase(student.getSiblingReference().trim()).size();
+        return (int) Math.max(0, groupSize - 1);
     }
 
     public Student getStudentEntity(Long id) {
@@ -61,7 +84,7 @@ public class StudentService {
         }
         Student saved = studentRepository.save(map(new Student(), request));
         changeRequestService.recordCreate(saved, request);
-        return StudentResponse.from(saved);
+        return StudentResponse.from(saved, siblingCountFor(saved));
     }
 
     public StudentResponse updateStudent(Long id, StudentRequest request) {
@@ -69,7 +92,8 @@ public class StudentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Student code already exists");
         }
         Student student = getStudentEntity(id);
-        return StudentResponse.from(studentRepository.save(map(student, request)));
+        Student saved = studentRepository.save(map(student, request));
+        return StudentResponse.from(saved, siblingCountFor(saved));
     }
 
     public Student upsertImportedStudent(Student student) {

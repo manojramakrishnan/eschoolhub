@@ -58,8 +58,8 @@ public class DashboardService {
                 .map(FeeCollection::getTotalPaid)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal totalOutstanding = latestCollectionByStudent.values().stream()
-                .map(entry -> positive(entry.getAdvanceBalance()))
+        BigDecimal totalOutstanding = students.stream()
+                .map(student -> outstandingForStudent(student, latestCollectionByStudent))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         Map<String, List<Student>> studentsByClass = students.stream()
@@ -72,11 +72,7 @@ public class DashboardService {
                             .map(Student::getTotalFee)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
                     BigDecimal outstanding = classStudents.stream()
-                            .map(Student::getId)
-                            .map(latestCollectionByStudent::get)
-                            .filter(item -> item != null)
-                            .map(FeeCollection::getAdvanceBalance)
-                            .map(this::positive)
+                            .map(student -> outstandingForStudent(student, latestCollectionByStudent))
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
                     return new DashboardResponse.ClassSummary(standard, classStudents.size(), demand, outstanding);
                 })
@@ -84,19 +80,39 @@ public class DashboardService {
 
         List<DashboardResponse.MonthCollectionSummary> monthSummaries = buildMonthSummaries(students, collections, orderedClasses);
 
-        List<PendingStatusResponse> pendingStatuses = latestCollectionByStudent.values().stream()
-                .map(entry -> new PendingStatusResponse(
-                        entry.getStudent().getId(),
-                        entry.getStudent().getStudentCode(),
-                        entry.getStudent().getStudentName(),
-                        entry.getStudent().getStandard(),
-                        entry.getFeeMonth(),
-                        positive(entry.getCurrentYearPending()),
-                        positive(entry.getPreviousYearPending()),
-                        positive(entry.getAdvanceBalance()),
-                        advance(entry.getAdvanceBalance()),
-                        entry.getRemarks()
-                ))
+        List<PendingStatusResponse> pendingStatuses = students.stream()
+                .map(student -> {
+                    FeeCollection entry = latestCollectionByStudent.get(student.getId());
+                    if (entry == null) {
+                        // No receipt has ever been entered for this student: they owe their
+                        // full fee and should not silently show as zero outstanding.
+                        BigDecimal fullFee = positive(student.getTotalFee());
+                        return new PendingStatusResponse(
+                                student.getId(),
+                                student.getStudentCode(),
+                                student.getStudentName(),
+                                student.getStandard(),
+                                null,
+                                fullFee,
+                                BigDecimal.ZERO,
+                                fullFee,
+                                BigDecimal.ZERO,
+                                null
+                        );
+                    }
+                    return new PendingStatusResponse(
+                            entry.getStudent().getId(),
+                            entry.getStudent().getStudentCode(),
+                            entry.getStudent().getStudentName(),
+                            entry.getStudent().getStandard(),
+                            entry.getFeeMonth(),
+                            positive(entry.getCurrentYearPending()),
+                            positive(entry.getPreviousYearPending()),
+                            positive(entry.getAdvanceBalance()),
+                            advance(entry.getAdvanceBalance()),
+                            entry.getRemarks()
+                    );
+                })
                 .sorted(Comparator.comparing(PendingStatusResponse::totalOutstanding).reversed()
                         .thenComparing(PendingStatusResponse::studentName))
                 .toList();
@@ -156,6 +172,17 @@ public class DashboardService {
 
     private BigDecimal positive(BigDecimal value) {
         return value == null || value.signum() < 0 ? BigDecimal.ZERO : value;
+    }
+
+    private BigDecimal outstandingForStudent(Student student, Map<Long, FeeCollection> latestCollectionByStudent) {
+        FeeCollection entry = latestCollectionByStudent.get(student.getId());
+        if (entry == null) {
+            // No fee receipt has ever been entered for this student, so nothing has been
+            // recorded as paid. Treat the full annual fee as outstanding rather than
+            // silently reporting zero.
+            return positive(student.getTotalFee());
+        }
+        return positive(entry.getAdvanceBalance());
     }
 
     private BigDecimal advance(BigDecimal value) {

@@ -44,6 +44,7 @@ public class FeeCollectionService {
 
     public List<FeeCollection> getAllCollectionEntities() {
         return collectionRepository.findAll().stream()
+                .filter(entry -> !entry.isReceiptVoided())
                 .sorted(Comparator.comparing(FeeCollection::getReceiptEntryDate, Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(FeeCollection::getId))
                 .toList();
