@@ -33,6 +33,10 @@ public class StudentChangeRequestService {
         if (studentRepository.existsByStudentCodeAndIdNot(request.studentCode().trim(), student.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Student code already exists");
         }
+        String admissionNo = request.admissionNo() == null ? "" : request.admissionNo().trim();
+        if (!admissionNo.isBlank() && studentRepository.existsByAdmissionNoIgnoreCaseAndIdNot(admissionNo, student.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Admission number already exists");
+        }
 
         StudentChangeRequestEntity entity = new StudentChangeRequestEntity();
         entity.setStudent(student);
@@ -51,6 +55,17 @@ public class StudentChangeRequestService {
         Student student = entity.getStudent();
         if (student == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found for the change request.");
+        }
+
+        if (entity.getStudentCode() != null
+                && studentRepository.existsByStudentCodeAndIdNot(entity.getStudentCode(), student.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot approve: student code " + entity.getStudentCode() + " was taken by another student since this request was submitted.");
+        }
+        if (entity.getAdmissionNo() != null && !entity.getAdmissionNo().isBlank()
+                && studentRepository.existsByAdmissionNoIgnoreCaseAndIdNot(entity.getAdmissionNo(), student.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot approve: admission number " + entity.getAdmissionNo() + " was taken by another student since this request was submitted.");
         }
 
         applyToStudent(student, entity);

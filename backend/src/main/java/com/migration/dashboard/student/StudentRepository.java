@@ -15,5 +15,9 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
     boolean existsByStudentCodeAndIdNot(String studentCode, Long id);
 
+    boolean existsByAdmissionNoIgnoreCase(String admissionNo);
+
+    boolean existsByAdmissionNoIgnoreCaseAndIdNot(String admissionNo, Long id);
+
     List<Student> findBySiblingReferenceIgnoreCase(String siblingReference);
 }

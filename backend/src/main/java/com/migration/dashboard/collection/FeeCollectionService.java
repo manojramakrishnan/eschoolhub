@@ -20,11 +20,19 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class FeeCollectionService {
 
     private static final DateTimeFormatter RECEIPT_NUMBER_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    // Matches only the clean sequential format this service generates going
+    // forward, e.g. "SEMS-000042". Older "SEMS-<timestamp>-<random>" receipts
+    // (from before sequential numbering) intentionally do not match, so the
+    // sequence starts fresh at 1 instead of picking up a stray timestamp digit.
+    private static final Pattern SEQUENTIAL_RECEIPT_PATTERN = Pattern.compile("^SEMS-(\\d+)$");
+    private static final int RECEIPT_SEQUENCE_WIDTH = 6;
 
     private final FeeCollectionRepository collectionRepository;
     private final StudentService studentService;
@@ -90,12 +98,17 @@ public class FeeCollectionService {
     private FeeCollection buildCollection(FeeCollection collection, FeeCollectionRequest request) {
         Student student = studentService.getStudentEntity(request.studentId());
         LocalDate receiptDate = request.receiptEntryDate() != null ? request.receiptEntryDate() : LocalDate.now();
+        // paymentDate is the date the parent actually paid, and is the correct
+        // reference point for fee-due, delay, and fine calculations - not
+        // receiptDate, which only reflects when the office logged the entry
+        // and can differ (e.g. entered a day after cash was handed over).
+        LocalDate paymentDate = request.paymentDate() != null ? request.paymentDate() : receiptDate;
         String normalizedMonthPaid = MonthName.normalize(request.monthPaid());
         String normalizedFeeMonth = normalizeFeeMonth(request.feeMonth());
         String paymentTenure = normalizePaymentTenure(request.paymentTenure());
         List<String> coveredMonths = resolveCoveredMonths(paymentTenure, normalizedFeeMonth, request.coveredMonths());
         String academicYear = request.academicYear() == null || request.academicYear().isBlank()
-                ? AcademicYearUtil.fromDate(receiptDate)
+                ? AcademicYearUtil.fromDate(paymentDate)
                 : request.academicYear().trim();
 
         collection.setStudent(student);
@@ -111,6 +124,7 @@ public class FeeCollectionService {
         collection.setUsesVan(student.isUsesVan());
         collection.setPaymentMode(blankToNull(request.paymentMode()));
         collection.setCollectedBy(blankToNull(request.collectedBy()));
+        collection.setPaymentDate(paymentDate);
         collection.setReceiptEntryDate(receiptDate);
         collection.setRemarks(blankToNull(request.remarks()));
         collection.setDiscountRemarks(blankToNull(request.discountRemarks()));
@@ -124,7 +138,7 @@ public class FeeCollectionService {
         collection.setReconThirdTerm(request.reconThirdTerm());
         collection.setReconApril(request.reconApril());
 
-        LocalDate feeReferenceDate = resolveFeeReferenceDate(receiptDate, normalizedFeeMonth);
+        LocalDate feeReferenceDate = resolveFeeReferenceDate(paymentDate, normalizedFeeMonth);
         LocalDate monthEndDate = feeReferenceDate.withDayOfMonth(feeReferenceDate.lengthOfMonth());
         LocalDate vanDueDate = monthEndDate;
         LocalDate classDueDate = monthEndDate;
@@ -141,12 +155,12 @@ public class FeeCollectionService {
 
         LocalDate vanPaidDate = request.vanRemittedDate();
         BigDecimal vanPaid = nullSafe(request.vanRemittedAmount());
-        int vanDelay = maxDelayDays(coveredMonths, vanPaidDate, receiptDate);
+        int vanDelay = maxDelayDays(coveredMonths, vanPaidDate, paymentDate);
         BigDecimal vanFine = !student.isUsesVan()
                 ? BigDecimal.ZERO
                 : coveredMonths.stream()
                         .filter(month -> isVanApplicable(student, month))
-                        .map(month -> delayFine(delayDaysForMonth(month, vanPaidDate, receiptDate), 15, 5))
+                        .map(month -> delayFine(delayDaysForMonth(month, vanPaidDate, paymentDate), 15, 5))
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal vanDiscount = capDiscount(nullSafe(request.vanDiscountAmount()), vanAmount.add(vanFine));
         BigDecimal vanTotal = vanAmount.add(vanFine).subtract(vanDiscount);
@@ -154,9 +168,9 @@ public class FeeCollectionService {
 
         LocalDate classPaidDate = request.classRemittedDate();
         BigDecimal classPaid = nullSafe(request.classRemittedAmount());
-        int classDelay = maxDelayDays(coveredMonths, classPaidDate, receiptDate);
+        int classDelay = maxDelayDays(coveredMonths, classPaidDate, paymentDate);
         BigDecimal classFine = coveredMonths.stream()
-                .map(month -> delayFine(delayDaysForMonth(month, classPaidDate, receiptDate), 5, 1))
+                .map(month -> delayFine(delayDaysForMonth(month, classPaidDate, paymentDate), 5, 1))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal classDiscount = capDiscount(nullSafe(request.classDiscountAmount()), classAmount.add(classFine));
         BigDecimal classTotal = classAmount.add(classFine).subtract(classDiscount);
@@ -192,7 +206,7 @@ public class FeeCollectionService {
         collection.setCurrentYearPending(currentYearPending);
         collection.setPreviousYearPending(previousYearPending);
         collection.setAdvanceBalance(advanceBalance);
-        collection.setDefaulterType(resolveDefaulterType(student, currentCyclePending, coveredMonths, vanPaidDate, classPaidDate, receiptDate));
+        collection.setDefaulterType(resolveDefaulterType(student, currentCyclePending, coveredMonths, vanPaidDate, classPaidDate, paymentDate));
 
         return collection;
     }
@@ -210,7 +224,7 @@ public class FeeCollectionService {
 
     private BigDecimal delayFine(int delayDays, int highThreshold, int lowThreshold) {
         if (delayDays > highThreshold) {
-            return BigDecimal.valueOf(100);
+            return BigDecimal.valueOf(50);
         }
         if (delayDays > lowThreshold) {
             return BigDecimal.valueOf(50);
@@ -237,7 +251,7 @@ public class FeeCollectionService {
             List<String> coveredMonths,
             LocalDate vanPaidDate,
             LocalDate classPaidDate,
-            LocalDate receiptDate
+            LocalDate paymentDate
     ) {
         if (currentCyclePending.compareTo(BigDecimal.ZERO) > 0) {
             return "red";
@@ -245,9 +259,9 @@ public class FeeCollectionService {
 
         boolean vanLate = student.isUsesVan() && coveredMonths.stream()
                 .filter(month -> isVanApplicable(student, month))
-                .anyMatch(month -> delayDaysForMonth(month, vanPaidDate, receiptDate) > 0);
+                .anyMatch(month -> delayDaysForMonth(month, vanPaidDate, paymentDate) > 0);
         boolean classLate = coveredMonths.stream()
-                .anyMatch(month -> delayDaysForMonth(month, classPaidDate, receiptDate) > 0);
+                .anyMatch(month -> delayDaysForMonth(month, classPaidDate, paymentDate) > 0);
 
         if (vanLate || classLate) {
             return "amber";
@@ -316,7 +330,37 @@ public class FeeCollectionService {
     }
 
     private String generateReceiptNumber() {
+        long nextSequence = collectionRepository.findTopByOrderByIdDesc()
+                .map(FeeCollection::getReceiptNumber)
+                .map(this::extractSequentialValue)
+                .map(value -> value + 1)
+                .orElse(1L);
+
+        for (int attempt = 0; attempt < 50; attempt++) {
+            String candidate = "SEMS-" + String.format("%0" + RECEIPT_SEQUENCE_WIDTH + "d", nextSequence);
+            if (!collectionRepository.existsByReceiptNumber(candidate)) {
+                return candidate;
+            }
+            nextSequence++;
+        }
+        // Should not be reachable in normal single-writer usage; last-resort
+        // fallback so a save is never blocked outright.
         return "SEMS-" + LocalDateTime.now().format(RECEIPT_NUMBER_FORMAT) + "-" + ThreadLocalRandom.current().nextInt(1000, 9999);
+    }
+
+    private Long extractSequentialValue(String receiptNumber) {
+        if (receiptNumber == null) {
+            return null;
+        }
+        Matcher matcher = SEQUENTIAL_RECEIPT_PATTERN.matcher(receiptNumber.trim());
+        if (!matcher.matches()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private FeeCollection getCollectionEntity(Long id) {

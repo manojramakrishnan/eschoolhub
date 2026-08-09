@@ -26,6 +26,7 @@ const adminTabs = [
   { id: "dashboard", label: "Dashboard View", caption: "Synopsis and status" },
   { id: "cumulative", label: "Cumulative View", caption: "Paid and pending rollups" },
   { id: "master", label: "Master", caption: "Classes, students, and parents" },
+  { id: "student-info", label: "Student Information", caption: "Full student directory" },
   { id: "students", label: "Student Fee Information", caption: "Fee master overview" },
   { id: "collections", label: "Fee Collection Information", caption: "Entry and register" },
   { id: "bulk-upload", label: "Bulk File Upload", caption: "Workbook import" }
@@ -108,6 +109,7 @@ function createInitialCollectionForm(collectedBy = "") {
     pendingCurrentYearPaidDate: "",
     pendingPreviousYearPaidAmount: "0",
     pendingPreviousYearPaidDate: "",
+    paymentDate: "",
     receiptEntryDate: "",
     discountRemarks: "",
     remarks: "",
@@ -364,6 +366,7 @@ function AdminWorkspace({ session, onLogout }) {
     studentId: ""
   });
   const [editingStudentId, setEditingStudentId] = useState(null);
+  const [nextStudentCodeLoading, setNextStudentCodeLoading] = useState(false);
   const [importFile, setImportFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -377,11 +380,19 @@ function AdminWorkspace({ session, onLogout }) {
   const [feeStatusStudentFilter, setFeeStatusStudentFilter] = useState("ALL");
   const [feeMasterPage, setFeeMasterPage] = useState(1);
   const [feeMasterPageSize, setFeeMasterPageSize] = useState(10);
+  const [studentInfoPage, setStudentInfoPage] = useState(1);
+  const [studentInfoPageSize, setStudentInfoPageSize] = useState(10);
+  const [studentInfoSearch, setStudentInfoSearch] = useState("");
   const [changeApprovalPage, setChangeApprovalPage] = useState(1);
   const [changeApprovalPageSize, setChangeApprovalPageSize] = useState(10);
   const [collectionRegisterPage, setCollectionRegisterPage] = useState(1);
   const [collectionRegisterPageSize, setCollectionRegisterPageSize] = useState(10);
   const [receiptSearch, setReceiptSearch] = useState("");
+
+  const clearStatus = () => {
+    setMessage("");
+    setError("");
+  };
 
   const loadAll = async () => {
     try {
@@ -582,6 +593,48 @@ function AdminWorkspace({ session, onLogout }) {
         ]),
     [dashboard.pendingStatuses, feeStatusClassFilter, feeStatusStudentFilter, orderedClassNames]
   );
+  const studentInformationRows = useMemo(
+    () =>
+      [...students]
+        .filter((student) => {
+          const query = studentInfoSearch.trim().toLowerCase();
+          if (!query) return true;
+          return [
+            student.admissionNo,
+            student.studentCode,
+            student.studentName,
+            student.standard,
+            student.parentName,
+            student.parentMobile,
+            student.parentEmail,
+            student.siblingReference
+          ]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(query));
+        })
+        .sort((left, right) => compareClassValues(left.standard, right.standard) || left.studentName.localeCompare(right.studentName))
+        .map((student) => [
+          student.admissionNo || "-",
+          student.studentCode,
+          student.studentName,
+          student.standard,
+          student.gender || "-",
+          student.usesVan ? "Yes" : "No",
+          student.boardingPoint || "-",
+          student.parentName || "-",
+          student.parentRelation || "-",
+          student.parentMobile || "-",
+          student.parentEmail || "-",
+          student.siblingReference
+            ? `${student.siblingReference} (${student.siblingCount || 0} sibling${student.siblingCount === 1 ? "" : "s"})`
+            : "-",
+          formatCurrency(student.totalFee),
+          <button key={`view-edit-${student.id}`} type="button" className="inline-link" onClick={() => editStudent(student)}>
+            Edit
+          </button>
+        ]),
+    [students, orderedClassNames, studentInfoSearch]
+  );
   const feeMasterRows = useMemo(
     () =>
       [...students]
@@ -621,6 +674,7 @@ function AdminWorkspace({ session, onLogout }) {
         .map((item) => [
           item.receiptNumber || "-",
           item.receiptVoided ? "Voided" : item.receiptPrintCount > 0 ? `Printed ${item.receiptPrintCount} time(s)` : "Ready",
+          item.paymentDate || "-",
           item.receiptEntryDate || "-",
           item.academicYear || "-",
           item.studentName,
@@ -813,6 +867,29 @@ function AdminWorkspace({ session, onLogout }) {
     }
   };
 
+  const fetchNextStudentCode = async () => {
+    setNextStudentCodeLoading(true);
+    try {
+      const response = await fetch(`${STUDENTS_API}/next-code`);
+      if (response.ok) {
+        const data = await response.json();
+        setStudentForm((current) => ({ ...current, studentCode: data.nextStudentCode || current.studentCode }));
+      }
+    } catch {
+      // Non-fatal: if this fails the field just stays as-is; save is still
+      // protected by the server-side uniqueness check either way.
+    } finally {
+      setNextStudentCodeLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (masterSection === "student" && !editingStudentId) {
+      fetchNextStudentCode();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masterSection, editingStudentId]);
+
   const saveStudent = async (event) => {
     event.preventDefault();
     if (!studentForm.changeRemark.trim()) {
@@ -843,11 +920,16 @@ function AdminWorkspace({ session, onLogout }) {
         throw new Error(await readError(response, "Unable to save the student record."));
       }
 
+      const wasCreate = !editingStudentId;
       setStudentForm(createInitialStudentForm());
       setEditingStudentId(null);
-      setMessage(editingStudentId ? "Edit request submitted for approval." : "Student created.");
+      setMessage(editingStudentId ? "Edit request submitted for approval." : "Student details saved successfully.");
       setActiveTab("master");
       setMasterSection(editingStudentId ? "approvals" : "student");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (wasCreate) {
+        void fetchNextStudentCode();
+      }
       await loadAll();
     } catch (saveError) {
       setError(saveError.message || "Unable to save the student record.");
@@ -974,6 +1056,14 @@ function AdminWorkspace({ session, onLogout }) {
       setError("Please enter discount remarks whenever a class or van discount is applied.");
       return;
     }
+    if (collectionForm.classRemittedAmount !== "" && !isValidNonNegativeNumber(collectionForm.classRemittedAmount)) {
+      setError("Class Paid Amount must be a valid non-negative number.");
+      return;
+    }
+    if (collectionForm.siblingCount !== "" && !isValidNonNegativeNumber(collectionForm.siblingCount)) {
+      setError("Sibling Count must be a valid non-negative whole number.");
+      return;
+    }
     setBusy(true);
     setError("");
     setMessage("");
@@ -999,6 +1089,7 @@ function AdminWorkspace({ session, onLogout }) {
           classRemittedDate: collectionForm.classRemittedDate || null,
           pendingCurrentYearPaidDate: collectionForm.pendingCurrentYearPaidDate || null,
           pendingPreviousYearPaidDate: collectionForm.pendingPreviousYearPaidDate || null,
+          paymentDate: collectionForm.paymentDate || null,
           receiptEntryDate: collectionForm.receiptEntryDate || null
         })
       });
@@ -1019,9 +1110,10 @@ function AdminWorkspace({ session, onLogout }) {
       setShowClassDetails(false);
       setShowVanDetails(false);
       setShowPendingDetails(false);
-      setMessage("Fee collection entry saved.");
+      setMessage("Student fee collected successfully.");
       setActiveTab("collections");
       setCollectionSection("entry");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       void loadAll();
     } catch (saveError) {
       setError(saveError.message || "Unable to save the fee collection entry.");
@@ -1296,7 +1388,8 @@ function AdminWorkspace({ session, onLogout }) {
           ["Student", studentLabel],
           ["Class", collection.standard || "-"],
           ["Academic Year", collection.academicYear || "-"],
-          ["Payment Date", collection.receiptEntryDate || "-"],
+          ["Payment Date", collection.paymentDate || collection.receiptEntryDate || "-"],
+          ["Receipt Entry Date", collection.receiptEntryDate || "-"],
           ["Payment Mode", collection.paymentMode || "-"],
           ["Collected By", collection.collectedBy || "-"],
           ["Tenure", paymentTenureLabel(collection.paymentTenure)],
@@ -1370,38 +1463,53 @@ function AdminWorkspace({ session, onLogout }) {
       <div className="aurora-bg aurora-two" />
 
       <main className="workspace-page">
-        <section className="dashboard-hero">
-          <div className="dashboard-hero-copy">
-            <p className="eyebrow">Admin workspace</p>
-            <h1>SEMS dashboard with the core admin tabs, redesigned for a cleaner modern workflow.</h1>
-            <p className="lead">
-              Signed in as {session.email}. The business rules and tab structure stay the same, while the
-              dashboard, tables, and forms use a more refined product-style layout.
-            </p>
-          </div>
+        {activeTab === "dashboard" ? (
+          <section className="dashboard-hero">
+            <div className="dashboard-hero-copy">
+              <p className="eyebrow">Admin workspace</p>
+              <h1>SEMS dashboard with the core admin tabs, redesigned for a cleaner modern workflow.</h1>
+              <p className="lead">
+                Signed in as {session.email}. The business rules and tab structure stay the same, while the
+                dashboard, tables, and forms use a more refined product-style layout.
+              </p>
+            </div>
 
-          <div className="dashboard-actions">
-            <div className="hero-stat-stack">
-              <MetricTile label="Students" value={String(dashboard.totalStudents)} />
-              <MetricTile label="Collections" value={String(dashboard.totalCollections)} />
-              <MetricTile label="Outstanding" value={formatCurrency(dashboard.totalOutstanding)} />
+            <div className="dashboard-actions">
+              <div className="hero-stat-stack">
+                <MetricTile label="Students" value={String(dashboard.totalStudents)} />
+                <MetricTile label="Collections" value={String(dashboard.totalCollections)} />
+                <MetricTile label="Outstanding" value={formatCurrency(dashboard.totalOutstanding)} />
+              </div>
+              <button type="button" className="ghost-button" onClick={onLogout}>
+                Sign out
+              </button>
+            </div>
+          </section>
+        ) : (
+          <section className="compact-hero">
+            <div className="compact-hero-copy">
+              <p className="eyebrow">Admin workspace</p>
+              <span className="compact-hero-email">Signed in as {session.email}</span>
             </div>
             <button type="button" className="ghost-button" onClick={onLogout}>
               Sign out
             </button>
-          </div>
-        </section>
+          </section>
+        )}
 
         {error ? <div className="alert error">{error}</div> : null}
         {message ? <div className="alert success">{message}</div> : null}
 
-        <nav className="modern-tab-bar" aria-label="Application sections">
+        <nav className="modern-tab-bar sticky-tab-bar" aria-label="Application sections">
           {adminTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               className={activeTab === tab.id ? "modern-tab active" : "modern-tab"}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                clearStatus();
+                setActiveTab(tab.id);
+              }}
             >
               <strong>{tab.label}</strong>
               <span>{tab.caption}</span>
@@ -1632,28 +1740,40 @@ function AdminWorkspace({ session, onLogout }) {
                 <button
                   type="button"
                   className={masterSection === "student" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setMasterSection("student")}
+                  onClick={() => {
+                    clearStatus();
+                    setMasterSection("student");
+                  }}
                 >
                   {editingStudentId ? "Edit Student" : "Add Student"}
                 </button>
                 <button
                   type="button"
                   className={masterSection === "parent" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setMasterSection("parent")}
+                  onClick={() => {
+                    clearStatus();
+                    setMasterSection("parent");
+                  }}
                 >
                   Parent Details
                 </button>
                 <button
                   type="button"
                   className={masterSection === "class" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setMasterSection("class")}
+                  onClick={() => {
+                    clearStatus();
+                    setMasterSection("class");
+                  }}
                 >
                   Add Class
                 </button>
                 <button
                   type="button"
                   className={masterSection === "approvals" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setMasterSection("approvals")}
+                  onClick={() => {
+                    clearStatus();
+                    setMasterSection("approvals");
+                  }}
                 >
                   Change Approvals
                 </button>
@@ -1664,9 +1784,23 @@ function AdminWorkspace({ session, onLogout }) {
                   <Field label="Admission No">
                     <input name="admissionNo" value={studentForm.admissionNo} onChange={handleStudentChange} />
                   </Field>
-                  <Field label="Student ID">
-                    <input name="studentCode" required value={studentForm.studentCode} onChange={handleStudentChange} />
-                  </Field>
+                  {(() => {
+                    const autoGenerationFailed = !editingStudentId && !nextStudentCodeLoading && !studentForm.studentCode;
+                    const isLocked = !editingStudentId && !autoGenerationFailed;
+                    return (
+                      <Field label={editingStudentId ? "Student ID" : "Student ID (auto-generated)"}>
+                        <input
+                          name="studentCode"
+                          required
+                          value={nextStudentCodeLoading && !editingStudentId ? "Generating..." : studentForm.studentCode}
+                          onChange={handleStudentChange}
+                          readOnly={isLocked}
+                          placeholder={autoGenerationFailed ? "Could not auto-generate — enter manually" : undefined}
+                          title={isLocked ? "Student IDs are assigned automatically, one more than the last one used." : undefined}
+                        />
+                      </Field>
+                    );
+                  })()}
                   <Field label="Student Name">
                     <input name="studentName" required value={studentForm.studentName} onChange={handleStudentChange} />
                   </Field>
@@ -1681,7 +1815,12 @@ function AdminWorkspace({ session, onLogout }) {
                     </select>
                   </Field>
                   <Field label="Gender">
-                    <input name="gender" value={studentForm.gender} onChange={handleStudentChange} />
+                    <select name="gender" value={studentForm.gender} onChange={handleStudentChange}>
+                      <option value="">Select gender</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Transgender">Transgender</option>
+                    </select>
                   </Field>
                   <Field label="Sibling Reference / Family Group">
                     <input
@@ -1860,6 +1999,54 @@ function AdminWorkspace({ session, onLogout }) {
           </section>
         ) : null}
 
+        {activeTab === "student-info" ? (
+          <section className="view-panel">
+            <Panel title="Student Information" subtitle="Full student directory with admission, class, parent, and sibling details.">
+              <PaginatedDataTable
+                columns={[
+                  "Admission No",
+                  "Student ID",
+                  "Name",
+                  "Class",
+                  "Gender",
+                  "Van",
+                  "Boarding Point",
+                  "Parent Name",
+                  "Relation",
+                  "Parent Mobile",
+                  "Parent Email",
+                  "Sibling Reference",
+                  "Total Fee",
+                  "Action"
+                ]}
+                rows={studentInformationRows}
+                emptyText="No students found."
+                page={studentInfoPage}
+                pageSize={studentInfoPageSize}
+                onPageChange={setStudentInfoPage}
+                onPageSizeChange={(size) => {
+                  setStudentInfoPageSize(size);
+                  setStudentInfoPage(1);
+                }}
+                extraControls={
+                  <label className="table-search-control">
+                    <span>Search</span>
+                    <input
+                      type="search"
+                      value={studentInfoSearch}
+                      onChange={(event) => {
+                        setStudentInfoSearch(event.target.value);
+                        setStudentInfoPage(1);
+                      }}
+                      placeholder="Name, admission no, class, parent, sibling..."
+                    />
+                  </label>
+                }
+              />
+            </Panel>
+          </section>
+        ) : null}
+
         {activeTab === "students" ? (
           <section className="view-panel">
             <Panel title="Student Fee Information" subtitle="Fee master overview for student fee setup and quick edits.">
@@ -1886,21 +2073,30 @@ function AdminWorkspace({ session, onLogout }) {
                 <button
                   type="button"
                   className={collectionSection === "entry" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setCollectionSection("entry")}
+                  onClick={() => {
+                    clearStatus();
+                    setCollectionSection("entry");
+                  }}
                 >
                   Record Fee Collection
                 </button>
                 <button
                   type="button"
                   className={collectionSection === "register" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setCollectionSection("register")}
+                  onClick={() => {
+                    clearStatus();
+                    setCollectionSection("register");
+                  }}
                 >
                   Collection Register
                 </button>
                 <button
                   type="button"
                   className={collectionSection === "reconciliation" ? "subtab-button active" : "subtab-button"}
-                  onClick={() => setCollectionSection("reconciliation")}
+                  onClick={() => {
+                    clearStatus();
+                    setCollectionSection("reconciliation");
+                  }}
                 >
                   Reconciliation
                 </button>
@@ -1989,7 +2185,14 @@ function AdminWorkspace({ session, onLogout }) {
                     <input value={selectedStudent ? selectedStudent.siblingReference || "None on file" : ""} readOnly />
                   </Field>
                   <Field label="Sibling Count (auto-filled, override if needed)">
-                    <input type="number" min="0" name="siblingCount" value={collectionForm.siblingCount} onChange={handleCollectionChange} />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      name="siblingCount"
+                      value={collectionForm.siblingCount}
+                      onChange={handleCollectionChange}
+                    />
                   </Field>
                   <Field label="Defaulter Type">
                     <input value={collectionPreview.defaulterType} readOnly />
@@ -2027,9 +2230,8 @@ function AdminWorkspace({ session, onLogout }) {
                     </Field>
                     <Field label="Class Paid Amount">
                       <input
-                        type="number"
-                        min="0"
-                        step="0.01"
+                        type="text"
+                        inputMode="decimal"
                         name="classRemittedAmount"
                         value={collectionForm.classRemittedAmount}
                         onChange={handleCollectionChange}
@@ -2167,7 +2369,10 @@ function AdminWorkspace({ session, onLogout }) {
                     <Field label="Total Paid">
                       <input value={collectionPreview.totalPaid} readOnly />
                     </Field>
-                    <Field label="Fee Receipt Entry Date">
+                    <Field label="Payment Date (when parent paid)">
+                      <input type="date" name="paymentDate" value={collectionForm.paymentDate} onChange={handleCollectionChange} />
+                    </Field>
+                    <Field label="Receipt Entry Date (when receipt is issued)">
                       <input type="date" name="receiptEntryDate" value={collectionForm.receiptEntryDate} onChange={handleCollectionChange} />
                     </Field>
                     <Field label="Fee Pending (Current Academic Yr)">
@@ -2200,7 +2405,7 @@ function AdminWorkspace({ session, onLogout }) {
                 </form>
               ) : collectionSection === "register" ? (
                 <PaginatedDataTable
-                  columns={["Receipt No", "Status", "Date", "Academic Year", "Student", "Tenure", "Covered Months", "Month", "Class Fee", "Class Discount", "Class Fee Paid", "Van Discount", "Van Fee Paid", "Total Paid", "Advance / Balance", "Actions"]}
+                  columns={["Receipt No", "Status", "Payment Date", "Receipt Entry Date", "Academic Year", "Student", "Tenure", "Covered Months", "Month", "Class Fee", "Class Discount", "Class Fee Paid", "Van Discount", "Van Fee Paid", "Total Paid", "Advance / Balance", "Actions"]}
                   rows={collectionRegisterRows}
                   emptyText="No collection entries found."
                   page={collectionRegisterPage}
@@ -2642,6 +2847,15 @@ function formatPlainAmount(value) {
 
 function todayString() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function isValidNonNegativeNumber(value) {
+  const trimmed = String(value).trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0;
 }
 
 function moneyFieldValue(value) {

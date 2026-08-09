@@ -65,6 +65,22 @@ public class StudentService {
         return (int) Math.max(0, groupSize - 1);
     }
 
+    /**
+     * Next sequential Student ID: one more than the highest purely-numeric
+     * student code currently in use. Non-numeric legacy codes (if any) are
+     * ignored for this calculation rather than breaking it, but never collide
+     * with the suggested value since uniqueness is still enforced on save.
+     */
+    public String getNextStudentCode() {
+        long maxNumericCode = studentRepository.findAll().stream()
+                .map(Student::getStudentCode)
+                .filter(code -> code != null && code.trim().matches("\\d+"))
+                .mapToLong(code -> Long.parseLong(code.trim()))
+                .max()
+                .orElse(0L);
+        return String.valueOf(maxNumericCode + 1);
+    }
+
     public Student getStudentEntity(Long id) {
         return studentRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
@@ -82,6 +98,10 @@ public class StudentService {
         if (studentRepository.existsByStudentCode(code)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Student code already exists");
         }
+        String admissionNo = request.admissionNo() == null ? "" : request.admissionNo().trim();
+        if (!admissionNo.isBlank() && studentRepository.existsByAdmissionNoIgnoreCase(admissionNo)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Admission number already exists");
+        }
         Student saved = studentRepository.save(map(new Student(), request));
         changeRequestService.recordCreate(saved, request);
         return StudentResponse.from(saved, siblingCountFor(saved));
@@ -90,6 +110,10 @@ public class StudentService {
     public StudentResponse updateStudent(Long id, StudentRequest request) {
         if (studentRepository.existsByStudentCodeAndIdNot(request.studentCode().trim(), id)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Student code already exists");
+        }
+        String admissionNo = request.admissionNo() == null ? "" : request.admissionNo().trim();
+        if (!admissionNo.isBlank() && studentRepository.existsByAdmissionNoIgnoreCaseAndIdNot(admissionNo, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Admission number already exists");
         }
         Student student = getStudentEntity(id);
         Student saved = studentRepository.save(map(student, request));

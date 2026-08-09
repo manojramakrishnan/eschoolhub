@@ -125,6 +125,12 @@ public class FeeCollection {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal totalPaid = BigDecimal.ZERO;
 
+    // The date the parent actually paid this fee. Distinct from
+    // receiptEntryDate below, which is when the office entered/issued the
+    // receipt in the system (these can differ, e.g. a receipt entered a day
+    // after cash was handed over).
+    private LocalDate paymentDate;
+
     private LocalDate receiptEntryDate;
 
     @Column(nullable = false, precision = 12, scale = 2)
@@ -483,6 +489,14 @@ public class FeeCollection {
 
     public void setTotalPaid(BigDecimal totalPaid) {
         this.totalPaid = totalPaid;
+    }
+
+    public LocalDate getPaymentDate() {
+        return paymentDate;
+    }
+
+    public void setPaymentDate(LocalDate paymentDate) {
+        this.paymentDate = paymentDate;
     }
 
     public LocalDate getReceiptEntryDate() {

@@ -9,4 +9,8 @@ public interface FeeCollectionRepository extends JpaRepository<FeeCollection, Lo
     List<FeeCollection> findAllByOrderByReceiptEntryDateDescIdDesc();
 
     List<FeeCollection> findByStudentIdOrderByReceiptEntryDateDescIdDesc(Long studentId);
+
+    boolean existsByReceiptNumber(String receiptNumber);
+
+    java.util.Optional<FeeCollection> findTopByOrderByIdDesc();
 }

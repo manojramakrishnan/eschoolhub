@@ -301,6 +301,12 @@ button {
   outline: none;
 }
 
+.field input[readonly] {
+  cursor: default;
+  color: rgba(237, 244, 251, 0.68);
+  background: rgba(255, 255, 255, 0.03);
+}
+
 .login-form select option,
 .field select option,
 .page-size-control select option {
@@ -371,16 +377,55 @@ button {
   border-radius: 16px;
 }
 
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  font-size: 1rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  animation: alert-pop-in 0.25s ease-out;
+}
+
+.alert::before {
+  font-weight: 700;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
 .status.success,
 .alert.success {
-  background: rgba(46, 204, 113, 0.12);
+  background: rgba(46, 204, 113, 0.16);
   color: #acf3ca;
+  border-color: rgba(46, 204, 113, 0.4);
+}
+
+.alert.success::before {
+  content: "\2713";
 }
 
 .status.error,
 .alert.error {
-  background: rgba(255, 107, 107, 0.12);
+  background: rgba(255, 107, 107, 0.16);
   color: #ffc2c2;
+  border-color: rgba(255, 107, 107, 0.4);
+}
+
+.alert.error::before {
+  content: "\26A0";
+}
+
+@keyframes alert-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .account-list {
@@ -429,6 +474,47 @@ button {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 22px 0;
+}
+
+.compact-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 22px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 20, 34, 0.72);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(18px);
+  margin-bottom: 4px;
+}
+
+.compact-hero-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.compact-hero-copy .eyebrow {
+  margin: 0;
+}
+
+.compact-hero-email {
+  color: rgba(226, 236, 247, 0.72);
+  font-size: 0.9rem;
+}
+
+.sticky-tab-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 10px;
+  border-radius: 22px;
+  background: rgba(7, 18, 31, 0.86);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
 }
 
 .modern-tab {
@@ -885,6 +971,17 @@ button {
   .modern-form-grid,
   .detail-grid {
     grid-template-columns: 1fr;
+  }
+
+  .compact-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .sticky-tab-bar {
+    /* On narrow screens the tab bar becomes a tall stacked list; keeping it
+       pinned would cover most of the viewport, so let it scroll normally. */
+    position: static;
   }
 
   .form-actions {

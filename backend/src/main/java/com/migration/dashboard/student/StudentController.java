@@ -26,6 +26,11 @@ public class StudentController {
         return studentService.getStudents();
     }
 
+    @GetMapping("/next-code")
+    public java.util.Map<String, String> nextStudentCode() {
+        return java.util.Map.of("nextStudentCode", studentService.getNextStudentCode());
+    }
+
     @PostMapping
     public StudentResponse createStudent(@Valid @RequestBody StudentRequest request) {
         return studentService.createStudent(request);

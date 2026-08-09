@@ -30,6 +30,7 @@ public record FeeCollectionRequest(
         LocalDate pendingCurrentYearPaidDate,
         @NotNull @DecimalMin("0.0") BigDecimal pendingPreviousYearPaidAmount,
         LocalDate pendingPreviousYearPaidDate,
+        LocalDate paymentDate,
         LocalDate receiptEntryDate,
         String discountRemarks,
         String remarks,
